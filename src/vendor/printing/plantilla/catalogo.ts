@@ -394,7 +394,7 @@ export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
     type: "fiscal_legend",
     nombre: "Leyenda de representación impresa",
     descripcion:
-      "«Representación impresa de la boleta de venta electrónica» y «Consulte en www.sunat.gob.pe». Es obligatoria.",
+      "«Representación impresa de la boleta de venta electrónica», «Consulte en www.sunat.gob.pe» y dónde la descarga el cliente. Es obligatoria.",
     grupo: "Fiscal",
     obligatorio: ["electronico"],
     admite: { size: true, bold: true, align: true },
@@ -733,38 +733,40 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
   /**
    * La boleta y la factura salen SIEMPRE con plantilla, sin clásico: no hay un
    * diseño anterior que respetar (la hoja HTML de la web era el único) y lo que
-   * lleva el papel lo manda SUNAT, no el gusto del negocio. Reproduce, en orden
-   * y contenido, esa hoja: emisor arriba, tipo y número, pedido, cliente,
-   * detalle, totales, monto en letras, pago, QR, hash, estado y leyendas.
+   * lleva el papel lo manda SUNAT, no el gusto del negocio. Se lee en el mismo
+   * orden que el PDF y la página del comprobante: quién vende, qué documento es,
+   * a quién, qué compró, cuánto y dónde se consulta. El blanco separa y las
+   * rayas quedan solo para el detalle.
    */
   electronico: [
     LOGO_APAGADO,
     { type: "business_name", size: "large", bold: true, align: "center" },
-    { type: "business_document", label: "R.U.C", align: "center" },
+    { type: "business_document", label: "RUC", align: "center" },
     { type: "address", align: "center" },
     { type: "phone", label: "Tel", align: "center" },
-    sep("dashes"),
+    sep("blank"),
     { type: "fiscal_title", bold: true, align: "center" },
-    sep("dashes"),
-    { type: "order_number", label: "PED", align: "left" },
+    sep("blank"),
     { type: "date", label: "Fecha", align: "left" },
-    { type: "table_service", align: "left" },
-    { type: "attendant", label: "Mozo", align: "left" },
     { type: "fiscal_customer", label: "Cliente", align: "left" },
+    { type: "order_number", label: "Pedido", align: "left", options: { format: "short" } },
+    { type: "table_service", align: "left" },
+    { type: "attendant", label: "Atiende", align: "left" },
     sep("dashes"),
     // Con precio por unidad: es la columna P.U. de la hoja HTML. Sin notas por
     // plato: la boleta no las llevaba, y son del cocinero, no del cliente.
     { type: "items", options: { showUnitPrice: true, showItemNotes: false } },
     sep("dashes"),
     { type: "fiscal_totals" },
-    sep("dashes"),
-    { type: "amount_in_words" },
-    { type: "payment_method", label: "PAGO", bold: true },
-    sep("dashes"),
+    sep("blank"),
+    { type: "amount_in_words", label: "Son" },
+    { type: "payment_method", label: "Pago" },
+    sep("blank"),
     { type: "sunat_qr" },
-    { type: "sunat_hash", label: "Resumen", align: "center" },
     { type: "fiscal_status", align: "center", bold: true },
-    { type: "fiscal_legend", align: "center" },
+    // En pequeño: tiene que estar, pero nadie lo lee en la mesa.
+    { type: "fiscal_legend", size: "small", align: "center" },
+    { type: "sunat_hash", label: "Hash", size: "small", align: "center" },
     // Apagado: la hoja HTML solo llevaba el pie si el negocio lo configuraba.
     { type: "text", text: "Gracias por su preferencia.", align: "center", visible: false },
   ],

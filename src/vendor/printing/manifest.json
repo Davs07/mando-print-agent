@@ -11,15 +11,15 @@
     "format.ts": "3a8d861e550e2adb",
     "index.ts": "dbcc854c14ec255b",
     "logo.ts": "7a4274f7c4b0841c",
-    "plantilla/catalogo.ts": "367498f0e75d066f",
+    "plantilla/catalogo.ts": "eeaf58e69e212a9e",
     "plantilla/index.ts": "82b21b1d66ff239c",
     "plantilla/leer.ts": "800e578167cf795e",
     "plantilla/legado.ts": "aeea927ff50e6533",
-    "plantilla/motor.ts": "9329c21e85ef683b",
+    "plantilla/motor.ts": "a88c402285ff2545",
     "plantilla/muestras.ts": "bb037a5fff143e2f",
     "plantilla/presets.ts": "6821947d26f185a6",
     "plantilla/testing.ts": "e940378189d515d9",
-    "plantilla/tipos.ts": "d07865df4ff840ca",
+    "plantilla/tipos.ts": "3b10f06a42e7f462",
     "preview/bmp.ts": "91d1f7566df32079",
     "preview/parse.ts": "4ea7713cc40d0d3d",
     "preview/render-html.ts": "f869c81e1bd898f1",
@@ -27,5 +27,5 @@
     "receipt-printer-encoder.d.ts": "9fd010792d667241",
     "types.ts": "c9638afc2bac334f"
   },
-  "commit": "c9a41b131"
+  "commit": "2642dfddc"
 }

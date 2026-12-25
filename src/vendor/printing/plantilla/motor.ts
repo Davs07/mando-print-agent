@@ -576,6 +576,14 @@ function cuerpoQueEntra(c: Ctx, pedido: Estilo, texto: string): Estilo {
   return { ...pedido, ancho: 1, alto: 1, fuente: "A" };
 }
 
+/** Al menos el doble de ancho y de alto; si el negocio ya lo pidió mayor, se respeta. */
+const enGrande = (e: Estilo): Estilo => ({
+  ...e,
+  ancho: Math.max(2, e.ancho),
+  alto: Math.max(2, e.alto),
+  fuente: "A",
+});
+
 // ─── Bloques de un pedido ───────────────────────────────────────────────────
 
 const activos = (items: unknown): TicketItem[] =>
@@ -862,6 +870,12 @@ function bloqueElectronico(
   switch (b.type) {
     case "logo":
       return bloqueDeLogo(c, b);
+    case "business_document": {
+      const razon = dato(f.razonSocialEmisor);
+      const nombre = dato(c.branding.businessName) ?? dato(c.opciones.storeName);
+      if (razon !== null && razon.toLowerCase() !== nombre?.toLowerCase()) parrafo(c, b, razon);
+      return bloqueDePedido(c, b, order, null);
+    }
     case "date": {
       // La fecha del comprobante es la de emisión, no la del pedido.
       const p = partesDeFechaFiscal(f.fechaEmision) ?? partesDeFecha(order.createdAt);
@@ -891,8 +905,9 @@ function bloqueElectronico(
       const numero = txt(c, numeroFiscal(f.serie, f.correlativo));
       if (!numero) return;
       // El número nunca se parte: «B001-0000» y «0015» en dos renglones no se
-      // lee. Si no cabe al cuerpo pedido, baja al mayor que entre.
-      parrafo(c, b, numero, cuerpoQueEntra(c, estiloDe(c, b), numero));
+      // lee. Va en grande, que es lo que se busca en un reclamo, o al mayor
+      // cuerpo que entre.
+      parrafo(c, b, numero, cuerpoQueEntra(c, enGrande(estiloDe(c, b)), numero));
       return;
     }
     case "fiscal_customer": {
@@ -926,18 +941,17 @@ function bloqueElectronico(
       const dado = f.opGravada !== undefined && f.opGravada !== null && f.opGravada !== "";
       // Sin base gravada explícita, lo que queda del total tras IGV y lo no gravado.
       const gravada = dado ? num(f.opGravada) : Math.max(0, total - igv - exonerada - inafecta);
-      const fila_ = (etiqueta: string, valor: number, negrita = false) =>
-        c.papel.linea(
-          fila(txt(c, etiqueta), dinero(c, valor), ef),
-          negrita ? { ...est, bold: true } : est,
-        );
+      const fila_ = (etiqueta: string, valor: number) =>
+        c.papel.linea(fila(txt(c, etiqueta), dinero(c, valor), ef), est);
       if (gravada > 0) fila_("Op. Gravada", gravada);
       if (exonerada > 0) fila_("Op. Exonerada", exonerada);
       if (inafecta > 0) fila_("Op. Inafecta", inafecta);
       if (num(f.descuento) > 0) fila_("Descuento", num(f.descuento));
       const tasa = f.tasaIgv !== undefined && f.tasaIgv !== null && f.tasaIgv !== "" ? num(f.tasaIgv) : 18;
       fila_(`I.G.V. (${tasa}%)`, igv);
-      fila_("TOTAL", total, true);
+      // El total se lee de un vistazo: en grande, o al mayor cuerpo que entre.
+      const grande = cuerpoQueEntra(c, enGrande({ ...est, bold: true }), `TOTAL ${dinero(c, total)}`);
+      c.papel.linea(fila("TOTAL", dinero(c, total), c.papel.ancho(grande)), grande);
       return;
     }
     case "amount_in_words": {
@@ -953,12 +967,12 @@ function bloqueElectronico(
     }
     case "sunat_qr": {
       const recibido = typeof f.qr === "string" ? f.qr.trim() : "";
-      // Factpro a veces devuelve aquí la URL de la imagen, no el contenido. Un
-      // QR que codifique esa URL no lleva a SUNAT, así que en ese caso —o si no
-      // vino nada— se arma el contenido con los datos del comprobante, que es
-      // exactamente lo que el QR de SUNAT lleva dentro.
+      // Factpro devuelve aquí la imagen (un PNG en base64) o su URL, no el
+      // contenido, que se reconoce por sus campos separados por `|`. Si no vino
+      // así se arma con los datos del comprobante, que es exactamente lo que el
+      // QR de SUNAT lleva dentro.
       const contenido =
-        recibido && !/^(https?:|data:)/i.test(recibido)
+        recibido.includes("|")
           ? recibido
           : contenidoQrSunat(f, c.branding.businessDocument);
       if (!contenido) {
@@ -982,6 +996,8 @@ function bloqueElectronico(
     case "fiscal_legend": {
       parrafo(c, b, `Representación impresa de la ${tipo.nombre}`);
       parrafo(c, b, "Consulte en www.sunat.gob.pe");
+      // Entera en una línea de 58 mm (32 letras): partida no se sabe teclear.
+      parrafo(c, b, "Descarga: mando.uno/comprobantes");
       return;
     }
     default:

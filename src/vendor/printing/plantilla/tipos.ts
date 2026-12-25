@@ -172,6 +172,12 @@ export interface DatosFiscales {
   /** El comprador. Sin esto, una boleta sale «PÚBLICO EN GENERAL». */
   cliente?: ClienteFiscal | null;
 
+  /**
+   * Razón social del emisor, la que SUNAT tiene para su RUC. Sale encima del RUC
+   * si es distinta del nombre del negocio, que suele ser el comercial.
+   */
+  razonSocialEmisor?: string | null;
+
   /** Operaciones gravadas (base imponible), como las recibió SUNAT. */
   opGravada?: number | string | null;
   /** Operaciones exoneradas. Solo se imprimen si son mayores que 0. */
