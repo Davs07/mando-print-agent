@@ -4,6 +4,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import type { PrintAgentConfig } from './config'
+import { ErrorDeImpresion, mensajeDe } from './errores-impresion'
 import {
   CODIGO_CSHARP,
   ErrorDeImpresora,
@@ -19,6 +20,8 @@ export interface Printer {
    * por su cuenta y falla con su propio error.
    */
   warmUp?(): Promise<void>
+  /** Mira si la impresora está disponible sin gastar papel. Lanza si no lo está. */
+  comprobar?(): Promise<void>
   /** Libera lo que la impresora tenga abierto (procesos, puertos). Idempotente. */
   close?(): void
 }
@@ -34,32 +37,51 @@ export class NetworkPrinter implements Printer {
   ) {}
 
   print(bytes: Uint8Array): Promise<void> {
+    return this.conectar((socket, resolve, reject) => {
+      socket.write(Buffer.from(bytes), (err) => {
+        if (err) {
+          socket.destroy()
+          reject(err)
+        } else {
+          socket.end()
+          resolve()
+        }
+      })
+    })
+  }
+
+  comprobar(): Promise<void> {
+    return this.conectar((socket, resolve) => {
+      socket.end()
+      resolve()
+    })
+  }
+
+  private conectar(
+    alConectar: (socket: net.Socket, resolve: () => void, reject: (err: Error) => void) => void,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
-      const socket = net.createConnection(
-        { host: this.host, port: this.port },
-        () => {
-          socket.write(Buffer.from(bytes), (err) => {
-            if (err) {
-              socket.destroy()
-              reject(err)
-            } else {
-              socket.end()
-              resolve()
-            }
-          })
-        },
-      )
+      // Antes de conectar no pudo salir nada; después, los bytes ya iban en camino.
+      let conectado = false
+      const fallar = (err: Error) => reject(new ErrorDeImpresion(err.message, !conectado))
+
+      const socket = net.createConnection({ host: this.host, port: this.port }, () => {
+        conectado = true
+        alConectar(socket, resolve, fallar)
+      })
 
       socket.setTimeout(this.timeoutMs)
       socket.on('timeout', () => {
         socket.destroy()
-        reject(
+        fallar(
           new Error(
-            `Tiempo de espera agotado conectando a ${this.host}:${this.port}`,
+            conectado
+              ? `La impresora ${this.host}:${this.port} dejó de responder a mitad del ticket`
+              : `Tiempo de espera agotado conectando a ${this.host}:${this.port}`,
           ),
         )
       })
-      socket.on('error', reject)
+      socket.on('error', fallar)
     })
   }
 }
@@ -69,28 +91,51 @@ export class NetworkPrinter implements Printer {
 // ---------------------------------------------------------------------------
 export class SerialPrinter implements Printer {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private sp: any
+  private sp: any = null
+  private abriendo: Promise<void> | null = null
 
   constructor(
     private readonly path: string,
     private readonly baudRate: number,
+    /** Para probar sin un puerto real. */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private readonly cargarSerialPort: () => any = cargarSerialPortReal,
   ) {}
 
-  async init(): Promise<void> {
-    let SerialPort: any
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      ;({ SerialPort } = require('serialport'))
-    } catch {
-      throw new Error(
-        'El paquete "serialport" no está instalado. Ejecuta: npm install serialport',
-      )
-    }
-    this.sp = new SerialPort({ path: this.path, baudRate: this.baudRate })
-    await new Promise<void>((resolve, reject) => {
-      this.sp.on('open', resolve)
-      this.sp.on('error', reject)
+  async warmUp(): Promise<void> {
+    await this.comprobar().catch(() => undefined)
+  }
+
+  comprobar(): Promise<void> {
+    return this.abrir()
+  }
+
+  /**
+   * El puerto se abre cuando hace falta y se vuelve a abrir si se cerró. Antes se
+   * abría una sola vez al arrancar: si el cable estaba suelto, el agente ni se
+   * conectaba a Mando, y si se soltaba después no imprimía más hasta reiniciarlo.
+   */
+  private abrir(): Promise<void> {
+    if (this.sp?.isOpen) return Promise.resolve()
+    if (this.abriendo) return this.abriendo
+    this.abriendo = new Promise<void>((resolve, reject) => {
+      const SerialPort = this.cargarSerialPort()
+      const sp = new SerialPort({ path: this.path, baudRate: this.baudRate, autoOpen: false })
+      // Sin este oyente, soltar el cable tumba el proceso entero.
+      sp.on('error', () => {})
+      sp.open((err: Error | null) => {
+        if (err) return reject(err)
+        this.sp = sp
+        resolve()
+      })
     })
+      .catch((err) => {
+        throw new ErrorDeImpresion(`No se pudo abrir el puerto ${this.path}: ${mensajeDe(err)}`, true)
+      })
+      .finally(() => {
+        this.abriendo = null
+      })
+    return this.abriendo
   }
 
   /** Sin esto, reiniciar el agente dejaba el puerto abierto y el reinicio fallaba con «acceso denegado». */
@@ -102,19 +147,42 @@ export class SerialPrinter implements Printer {
     }
   }
 
-  print(bytes: Uint8Array): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.sp.write(Buffer.from(bytes), (err: Error | null) => {
-        if (err) {
-          reject(err)
-        } else {
-          this.sp.drain((drainErr: Error | null) => {
-            if (drainErr) reject(drainErr)
-            else resolve()
-          })
-        }
+  async print(bytes: Uint8Array): Promise<void> {
+    await this.abrir()
+    const sp = this.sp
+    await new Promise<void>((resolve, reject) => {
+      // `drain` espera al puerto y una impresora en pausa puede no liberarlo
+      // nunca: sin límite, un solo ticket dejaba la cola parada para siempre.
+      const limite = setTimeout(() => {
+        fallar(new Error(`La impresora de ${this.path} dejó de responder a mitad del ticket`))
+      }, ESPERA_SERIAL_MS)
+      const fallar = (err: Error) => {
+        clearTimeout(limite)
+        this.close()
+        reject(new ErrorDeImpresion(err.message, false))
+      }
+      sp.write(Buffer.from(bytes), (err: Error | null | undefined) => {
+        if (err) return fallar(err)
+        sp.drain((drainErr: Error | null | undefined) => {
+          if (drainErr) return fallar(drainErr)
+          clearTimeout(limite)
+          resolve()
+        })
       })
     })
+  }
+}
+
+/** Un ticket largo a 9600 baudios tarda unos segundos; 30 s ya es que se quedó parada. */
+const ESPERA_SERIAL_MS = 30_000
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function cargarSerialPortReal(): any {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('serialport').SerialPort
+  } catch {
+    throw new Error('El paquete "serialport" no está instalado. Ejecuta: npm install serialport')
   }
 }
 
@@ -159,16 +227,24 @@ $ErrorActionPreference = 'Stop'
 # ("Excepcion" -> "Excepci?n"). Ese texto acaba en la UI y viaja al backend en
 # print:result, asi que tiene que ser legible.
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+# Codigo 2 = no se mando nada. Codigo 1 = fallo con el ticket en camino.
+try {
 Add-Type -TypeDefinition @'
 ${CODIGO_CSHARP}
 '@
+} catch {
+  [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+  exit 2
+}
 try {
   [MandoRawPrinter]::SendBytes($PrinterName, [System.IO.File]::ReadAllBytes($FilePath))
 } catch {
   # Solo la causa raiz. Sin esto PowerShell adjunta su propio stack trace
   # ("En C:\\...\\mando-print-raw.ps1: 62 Caracter: 1" y cuatro lineas mas), que
   # sepulta el unico dato util: por que no se pudo imprimir.
-  [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+  $causa = $_.Exception.GetBaseException()
+  [Console]::Error.WriteLine($causa.Message)
+  if ($causa -is [MandoNoSalio]) { exit 2 }
   exit 1
 }
 `
@@ -224,6 +300,16 @@ export class WindowsPrinter implements Printer {
     }
   }
 
+  async comprobar(): Promise<void> {
+    if (process.platform !== 'win32' || !this.usarHost || !this.host) return
+    try {
+      await this.host.probar(this.printerName, this.timeoutMs)
+    } catch (err) {
+      // Que no arranque PowerShell no dice nada de la impresora.
+      if (err instanceof ErrorDeImpresora) throw new ErrorDeImpresion(err.message, true)
+    }
+  }
+
   close(): void {
     this.host?.cerrar()
   }
@@ -253,12 +339,16 @@ export class WindowsPrinter implements Printer {
             // (cada intento fallido costaría su tiempo de espera).
             this.usarHost = false
           } else if (err instanceof ErrorDeImpresora) {
-            throw new Error(`No se pudo imprimir en "${this.printerName}": ${err.message}`)
+            throw new ErrorDeImpresion(
+              `No se pudo imprimir en "${this.printerName}": ${err.message}`,
+              err.noSalio,
+            )
           } else {
             // El host se colgó o murió con el trabajo ya enviado: no se
             // reintenta por otro camino, podría duplicarse el ticket.
-            throw new Error(
-              `No se pudo imprimir en "${this.printerName}": ${err instanceof Error ? err.message : String(err)}`,
+            throw new ErrorDeImpresion(
+              `No se pudo imprimir en "${this.printerName}": ${mensajeDe(err)}`,
+              false,
             )
           }
         }
@@ -293,7 +383,9 @@ export class WindowsPrinter implements Printer {
         (err, _stdout, stderr) => {
           if (err) {
             const detalle = String(stderr || '').trim() || err.message
-            reject(new Error(`No se pudo imprimir en "${this.printerName}": ${detalle}`))
+            // `ENOENT`: no hay PowerShell, así que nada se mandó.
+            const noSalio = err.code === 2 || (err as NodeJS.ErrnoException).code === 'ENOENT'
+            reject(new ErrorDeImpresion(`No se pudo imprimir en "${this.printerName}": ${detalle}`, noSalio))
             return
           }
           resolve()
@@ -323,7 +415,9 @@ export async function createPrinter(config: PrintAgentConfig): Promise<Printer> 
         )
       }
       const printer = new SerialPrinter(config.serialPath, config.serialBaudRate)
-      await printer.init()
+      // Sin esperar: con el cable suelto el agente igual se conecta a Mando, y los
+      // tickets esperan en la cola hasta que el puerto aparezca.
+      void printer.warmUp()
       return printer
     }
     case 'windows': {

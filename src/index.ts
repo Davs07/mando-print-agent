@@ -1,16 +1,18 @@
+import * as path from 'path'
 import { loadConfig } from './config'
 import { createPrinter } from './printer'
-import { PrintAgent } from './agent'
+import { PrintAgent, VERSION_AGENTE } from './agent'
 
 const BANNER = `
 ╔══════════════════════════════════════════╗
-║        Mando Print Agent  v1.0.0         ║
+║            Mando Print Agent             ║
 ║  Agente local de impresión térmica ESC/POS ║
 ╚══════════════════════════════════════════╝
 `
 
 async function main(): Promise<void> {
   console.log(BANNER)
+  console.log(`[INFO ] Versión    : ${VERSION_AGENTE}`)
 
   // ─── Cargar configuración ────────────────────────────────────────────────
   let config: ReturnType<typeof loadConfig>
@@ -51,15 +53,18 @@ async function main(): Promise<void> {
   }
 
   // ─── Conectar al backend ──────────────────────────────────────────────────
-  const agent = new PrintAgent(config, printer)
+  const agent = new PrintAgent(config, printer, {
+    archivoDeCola: path.join(process.cwd(), '.cola-impresion.json'),
+  })
   agent.connect()
 
   // ─── Apagado gracioso ─────────────────────────────────────────────────────
   const shutdown = (signal: string) => {
     console.log(`\n[INFO ] Señal ${signal} recibida — apagando...`)
-    agent.disconnect()
-    printer.close?.()
-    process.exit(0)
+    void agent.detener(5_000).finally(() => {
+      printer.close?.()
+      process.exit(0)
+    })
   }
 
   process.on('SIGINT', () => shutdown('SIGINT'))

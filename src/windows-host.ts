@@ -24,7 +24,11 @@ import * as path from 'path'
  *                   `id \t PROBE \t base64(nombre)`  (abre y cierra: precalienta)
  *   host → agente   `READY`  una vez, al terminar de compilar
  *                   `id \t OK`
- *                   `id \t ERR \t mensaje de una sola línea`
+ *                   `id \t NO \t mensaje`   a la impresora no le llegó nada
+ *                   `id \t ERR \t mensaje`  falló con los bytes en camino
+ *
+ * `NO` y `ERR` no son lo mismo: tras un `NO` se puede reintentar sin miedo; tras
+ * un `ERR` el papel quizá salió y reintentar solo podría duplicarlo.
  *
  * El nombre y la ruta viajan en base64: son texto que escribe el usuario y
  * así no pueden traer tabuladores, saltos de línea ni comillas que rompan el
@@ -38,6 +42,11 @@ import * as path from 'path'
  */
 export const CODIGO_CSHARP = String.raw`using System;
 using System.Runtime.InteropServices;
+
+/** Fallo ANTES de mandar un solo byte: el ticket seguro que no salio. */
+public class MandoNoSalio : Exception {
+  public MandoNoSalio(string mensaje) : base(mensaje) {}
+}
 
 public class MandoRawPrinter {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -62,6 +71,35 @@ public class MandoRawPrinter {
   [DllImport("winspool.drv", SetLastError = true)]
   public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
 
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern bool GetPrinter(IntPtr hPrinter, int level, IntPtr pPrinter, int cbBuf, out int pcbNeeded);
+
+  const int ATRIBUTO_SIN_CONEXION = 0x400; // PRINTER_ATTRIBUTE_WORK_OFFLINE
+
+  /**
+   * Windows marca asi una impresora USB apagada o desenchufada. El spooler
+   * acepta el trabajo igual y lo guarda, asi que sin mirar esto el agente decia
+   * "impreso" de un papel que no habia salido.
+   *
+   * Solo se mira ese atributo y no el Status: muchos drivers baratos lo informan
+   * mal, y frenar una impresora que si funciona seria peor. Si no se puede
+   * consultar, se imprime como siempre.
+   */
+  static bool SinConexion(IntPtr hPrinter) {
+    int necesarios;
+    GetPrinter(hPrinter, 2, IntPtr.Zero, 0, out necesarios);
+    if (necesarios <= 0) return false;
+    IntPtr info = Marshal.AllocHGlobal(necesarios);
+    try {
+      int usados;
+      if (!GetPrinter(hPrinter, 2, info, necesarios, out usados)) return false;
+      // PRINTER_INFO_2: trece punteros y despues Attributes.
+      return (Marshal.ReadInt32(info, 13 * IntPtr.Size) & ATRIBUTO_SIN_CONEXION) != 0;
+    } finally {
+      Marshal.FreeHGlobal(info);
+    }
+  }
+
   static IntPtr Abrir(string printerName) {
     IntPtr hPrinter;
     if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero)) {
@@ -71,7 +109,11 @@ public class MandoRawPrinter {
       string pista = codigo == 1801
         ? " - ese nombre no coincide con ninguna impresora instalada"
         : "";
-      throw new Exception("No se pudo abrir la impresora '" + printerName + "' (codigo " + codigo + ")" + pista);
+      throw new MandoNoSalio("No se pudo abrir la impresora '" + printerName + "' (codigo " + codigo + ")" + pista);
+    }
+    if (SinConexion(hPrinter)) {
+      ClosePrinter(hPrinter);
+      throw new MandoNoSalio("La impresora '" + printerName + "' esta apagada o desconectada");
     }
     return hPrinter;
   }
@@ -88,16 +130,18 @@ public class MandoRawPrinter {
       di.pDocName = "Mando Ticket";
       di.pDataType = "RAW";
       if (!StartDocPrinter(hPrinter, 1, di))
-        throw new Exception("StartDocPrinter fallo (codigo " + Marshal.GetLastWin32Error() + ")");
+        throw new MandoNoSalio("StartDocPrinter fallo (codigo " + Marshal.GetLastWin32Error() + ")");
       try {
         if (!StartPagePrinter(hPrinter))
-          throw new Exception("StartPagePrinter fallo (codigo " + Marshal.GetLastWin32Error() + ")");
+          throw new MandoNoSalio("StartPagePrinter fallo (codigo " + Marshal.GetLastWin32Error() + ")");
         IntPtr buffer = Marshal.AllocCoTaskMem(bytes.Length);
         try {
           Marshal.Copy(bytes, 0, buffer, bytes.Length);
           int escritos;
           if (!WritePrinter(hPrinter, buffer, bytes.Length, out escritos))
             throw new Exception("WritePrinter fallo (codigo " + Marshal.GetLastWin32Error() + ")");
+          if (escritos < bytes.Length)
+            throw new Exception("La impresora solo recibio una parte del ticket (" + escritos + " de " + bytes.Length + " bytes)");
         } finally {
           Marshal.FreeCoTaskMem(buffer);
         }
@@ -150,8 +194,10 @@ while ($true) {
     Responder ($id + $TAB + 'OK')
   } catch {
     # Solo la causa raiz y en UNA linea: un salto de linea rompe el protocolo.
-    $m = $_.Exception.GetBaseException().Message -replace '[\r\n]+', ' '
-    Responder ($id + $TAB + 'ERR' + $TAB + $m)
+    $causa = $_.Exception.GetBaseException()
+    $m = $causa.Message -replace '[\r\n]+', ' '
+    $estado = if ($causa -is [MandoNoSalio]) { 'NO' } else { 'ERR' }
+    Responder ($id + $TAB + $estado + $TAB + $m)
   }
 }
 `
@@ -178,7 +224,11 @@ export class HostSinRespuesta extends Error {
 
 /** La impresora (o Windows) contestó con un error: es el error de verdad, tal cual. */
 export class ErrorDeImpresora extends Error {
-  constructor(mensaje: string) {
+  constructor(
+    mensaje: string,
+    /** Falló antes de mandar nada: el ticket seguro que no salió. */
+    readonly noSalio = false,
+  ) {
     super(mensaje)
     this.name = 'ErrorDeImpresora'
   }
@@ -361,7 +411,7 @@ export class HostDePowerShell {
     clearTimeout(p.timer)
     this.pendientes.delete(id!)
     if (estado === 'OK') p.resolve()
-    else p.reject(new ErrorDeImpresora(resto.join('\t').trim() || 'Error desconocido de la impresora'))
+    else p.reject(new ErrorDeImpresora(resto.join('\t').trim() || 'Error desconocido de la impresora', estado === 'NO'))
   }
 
   private rechazarTodo(hijo: ChildProcessWithoutNullStreams, err: Error): void {

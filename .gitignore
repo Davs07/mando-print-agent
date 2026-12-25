@@ -15,3 +15,9 @@ release/
 *.dmg
 *.AppImage
 *.blockmap
+
+# Cola de impresion del modo consola: lleva datos de clientes.
+.cola-impresion.json*
+release-siguiente/
+publicada/
+capturas/

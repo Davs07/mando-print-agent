@@ -94,6 +94,34 @@ describe('NetworkPrinter', () => {
   })
 })
 
+describe('NetworkPrinter — ¿pudo haber salido el papel?', () => {
+  /** Conecta y falla en el momento que diga el test. */
+  function conSocket(alEscribir: (cb: (e?: Error) => void, oyentes: Record<string, (e?: Error) => void>) => void) {
+    vi.mocked(net.createConnection).mockImplementation(((_o: unknown, conectar: () => void) => {
+      const oyentes: Record<string, (e?: Error) => void> = {}
+      setImmediate(conectar)
+      return {
+        write: (_b: Buffer, cb: (e?: Error) => void) => alEscribir(cb, oyentes),
+        end: vi.fn(),
+        setTimeout: vi.fn(),
+        destroy: vi.fn(),
+        on: (evento: string, h: (e?: Error) => void) => (oyentes[evento] = h),
+      }
+    }) as never)
+  }
+
+  it.each([
+    ['la escritura falla', (cb: (e?: Error) => void) => cb(new Error('EPIPE'))],
+    ['se corta la conexión', (_cb: unknown, o: Record<string, (e?: Error) => void>) => o.error!(new Error('ECONNRESET'))],
+    ['deja de responder', (_cb: unknown, o: Record<string, (e?: Error) => void>) => o.timeout!()],
+  ])('ya conectada, %s: quizá salió, no se reintenta solo', async (_caso, romper) => {
+    conSocket(romper as never)
+    await expect(new NetworkPrinter('192.168.1.10', 9100).print(new Uint8Array([1]))).rejects.toMatchObject({
+      noSalio: false,
+    })
+  })
+})
+
 // ─── FilePrinter ──────────────────────────────────────────────────────────────
 
 describe('FilePrinter', () => {
