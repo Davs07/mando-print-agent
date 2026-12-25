@@ -65,11 +65,27 @@ export function impresoraFalsa(puerto) {
   let servidor = null
   const imp = {
     papel: [],
+    conPapel: true,
     encender: () =>
       new Promise((r) => {
         servidor = net.createServer((s) => {
           const trozos = []
-          s.on('data', (d) => trozos.push(d))
+          // Contesta el estado como una ticketera de verdad; eso no va al papel.
+          s.on('data', (d) => {
+            const queda = []
+            const respuesta = []
+            for (let i = 0; i < d.length; i++) {
+              if (d[i] === 0x10 && d[i + 1] === 0x04) {
+                respuesta.push(imp.conPapel ? 0x12 : { 1: 0x1a, 2: 0x32, 4: 0x72 }[d[i + 2]])
+                i += 2
+              } else if (d[i] === 0x1d && d[i + 1] === 0x72) {
+                respuesta.push(0)
+                i += 2
+              } else queda.push(d[i])
+            }
+            if (queda.length) trozos.push(Buffer.from(queda))
+            if (respuesta.length) s.write(Buffer.from(respuesta))
+          })
           s.on('error', () => {})
           s.on('end', () => {
             s.end()

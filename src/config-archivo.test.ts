@@ -45,6 +45,9 @@ describe('explicar un fallo', () => {
     ['No se pudo abrir el puerto COM3: Opening COM3: Access denied', 'Otro programa está usando la impresora'],
     ['No se pudo abrir el puerto COM3: Opening COM3: File not found', 'No encontramos la impresora en ese puerto'],
     ['La impresora de COM3 dejó de responder a mitad del ticket', 'La impresora se detuvo a mitad del ticket'],
+    ['La impresora se quedó sin papel', 'La impresora no tiene papel'],
+    ['La impresora tiene la tapa abierta', 'La impresora tiene la tapa abierta'],
+    ['La impresora se quedó sin papel a mitad del ticket', 'La impresora se detuvo a mitad del ticket'],
     ['algo nunca visto', 'La impresora no pudo imprimir'],
   ])('%s → %s', (error, titulo) => {
     expect(explicarFallo(error).titulo).toBe(titulo)

@@ -12,6 +12,22 @@ export interface Explicacion {
 
 const REGLAS: Array<[RegExp, Explicacion]> = [
   [
+    /(sin papel|tapa abierta|con un error) a mitad del ticket/i,
+    {
+      titulo: 'La impresora se detuvo a mitad del ticket',
+      queHacer: 'Pon papel, cierra la tapa y mira si el ticket salió completo.',
+    },
+  ],
+  [/sin papel/i, { titulo: 'La impresora no tiene papel', queHacer: 'Pon un rollo nuevo y cierra la tapa.' }],
+  [/tapa abierta/i, { titulo: 'La impresora tiene la tapa abierta', queHacer: 'Ciérrala hasta que haga clic.' }],
+  [
+    /en pausa o con un error/i,
+    {
+      titulo: 'La impresora está en pausa o con un error',
+      queHacer: 'Mira si tiene una luz roja. Si no se quita, apágala y vuelve a encenderla.',
+    },
+  ],
+  [
     /codigo 1801|no coincide con ninguna impresora/i,
     {
       titulo: 'Windows no encuentra esa impresora',

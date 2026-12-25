@@ -22,8 +22,8 @@ duplicarlo se encarga la cola del agente (`src/cola.ts`), que se guarda en disco
 
 | Situación | Qué hace |
 |---|---|
-| Apagada, sin red, cable suelto: **seguro que no salió** | Espera y reintenta solo, en orden |
-| Se cortó con el ticket en camino, o la PC se apagó imprimiendo: **quizá salió** | No reintenta. La ventana pregunta si salió |
+| Apagada, sin red, cable suelto, sin papel, tapa abierta: **seguro que no salió** | Espera y reintenta solo, en orden |
+| Se cortó o se acabó el papel a mitad, o la PC se apagó imprimiendo: **quizá salió** | No reintenta. La ventana pregunta si salió |
 | Más de 30 minutos en espera | Ya no sale solo; se puede imprimir a mano |
 | Llega dos veces el mismo envío | Se imprime una vez |
 
@@ -31,8 +31,11 @@ Al reiniciar la PC, lo que esperaba se retoma. Una comanda reimpresa sale marcad
 `** REIMPRESION **` para que cocina no la prepare dos veces. El historial lleva datos de
 clientes: se borra a las 24 horas.
 
-**Lo que no detecta:** una impresora sin papel que acepta los datos igual. En red y por
-puerto COM el agente sabe que los recibió, no que el papel salió.
+En red, el agente le pregunta el estado a la ticketera antes de mandar el ticket (`DLE EOT`) y
+espera a que confirme que terminó (`GS r`). A la que no sabe contestar se le imprime sin preguntar.
+
+**Lo que no detecta:** la falta de papel en una ticketera de red que no contesta, o por USB o
+puerto COM. Ahí el agente sabe que recibió los datos, no que el papel salió.
 
 ## Actualizaciones
 
@@ -194,6 +197,7 @@ src/
   printer.ts   Transports: NetworkPrinter, SerialPrinter, WindowsPrinter, FilePrinter
   windows-host.ts  PowerShell residente de WindowsPrinter (protocolo por stdin)
   agent.ts     Cliente WebSocket + gestión de trabajos de impresión
+  impresora-de-red.ts   TCP 9100: pregunta si está lista y espera a que termine
   cola.ts      Cola en disco: orden, reintentos, vencimiento y reimpresión
   errores-impresion.ts  ¿Pudo salir el papel? De eso depende reintentar o preguntar
   explicar.ts  Del error técnico a qué pasó y qué hacer

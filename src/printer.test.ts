@@ -56,7 +56,7 @@ describe('NetworkPrinter', () => {
       },
     )
 
-    const printer = new NetworkPrinter('192.168.1.10', 9100)
+    const printer = new NetworkPrinter('192.168.1.10', 9100, 5000, { estadoMs: 5, sondeoMs: 5, confirmarMs: 20 })
     const bytes = new Uint8Array([0x1b, 0x40, 0x48, 0x65])
 
     await printer.print(bytes)
@@ -101,7 +101,8 @@ describe('NetworkPrinter — ¿pudo haber salido el papel?', () => {
       const oyentes: Record<string, (e?: Error) => void> = {}
       setImmediate(conectar)
       return {
-        write: (_b: Buffer, cb: (e?: Error) => void) => alEscribir(cb, oyentes),
+        // La consulta de estado va antes y esta impresora no la contesta.
+        write: (b: Buffer, cb: (e?: Error) => void) => (b[0] === 0x10 ? cb() : alEscribir(cb, oyentes)),
         end: vi.fn(),
         setTimeout: vi.fn(),
         destroy: vi.fn(),
@@ -116,7 +117,7 @@ describe('NetworkPrinter — ¿pudo haber salido el papel?', () => {
     ['deja de responder', (_cb: unknown, o: Record<string, (e?: Error) => void>) => o.timeout!()],
   ])('ya conectada, %s: quizá salió, no se reintenta solo', async (_caso, romper) => {
     conSocket(romper as never)
-    await expect(new NetworkPrinter('192.168.1.10', 9100).print(new Uint8Array([1]))).rejects.toMatchObject({
+    await expect(new NetworkPrinter('192.168.1.10', 9100, 50, { estadoMs: 5, sondeoMs: 5, confirmarMs: 20 }).print(new Uint8Array([1]))).rejects.toMatchObject({
       noSalio: false,
     })
   })

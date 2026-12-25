@@ -96,6 +96,15 @@ try {
   await foto('4-falla')
   m.ok(!mando.resultados.some((r) => r.jobId === 'c'), 'mientras espera no se anuncia como fallido')
 
+  await imp.encender()
+  imp.conPapel = false
+  await v.clic('Reintentar ahora')
+  await ve('La impresora no tiene papel', 'encendida pero sin papel, lo dice y no imprime')
+  m.ok(imp.papel.length === 0, 'los tickets siguen esperando')
+  await foto('4-sin-papel')
+  await imp.apagar()
+  imp.conPapel = true
+
   console.log('4. Se corta la luz y vuelve')
   v.soltar()
   app.kill()

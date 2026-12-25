@@ -1,16 +1,18 @@
-import * as net from 'net'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import type { PrintAgentConfig } from './config'
 import { ErrorDeImpresion, mensajeDe } from './errores-impresion'
+import { NetworkPrinter } from './impresora-de-red'
 import {
   CODIGO_CSHARP,
   ErrorDeImpresora,
   HostDePowerShell,
   HostNoDisponible,
 } from './windows-host'
+
+export { NetworkPrinter }
 
 export interface Printer {
   print(bytes: Uint8Array): Promise<void>
@@ -24,66 +26,6 @@ export interface Printer {
   comprobar?(): Promise<void>
   /** Libera lo que la impresora tenga abierto (procesos, puertos). Idempotente. */
   close?(): void
-}
-
-// ---------------------------------------------------------------------------
-// Impresora de red (Ethernet / WiFi) — TCP puerto 9100
-// ---------------------------------------------------------------------------
-export class NetworkPrinter implements Printer {
-  constructor(
-    private readonly host: string,
-    private readonly port: number,
-    private readonly timeoutMs = 5000,
-  ) {}
-
-  print(bytes: Uint8Array): Promise<void> {
-    return this.conectar((socket, resolve, reject) => {
-      socket.write(Buffer.from(bytes), (err) => {
-        if (err) {
-          socket.destroy()
-          reject(err)
-        } else {
-          socket.end()
-          resolve()
-        }
-      })
-    })
-  }
-
-  comprobar(): Promise<void> {
-    return this.conectar((socket, resolve) => {
-      socket.end()
-      resolve()
-    })
-  }
-
-  private conectar(
-    alConectar: (socket: net.Socket, resolve: () => void, reject: (err: Error) => void) => void,
-  ): Promise<void> {
-    return new Promise((resolve, reject) => {
-      // Antes de conectar no pudo salir nada; después, los bytes ya iban en camino.
-      let conectado = false
-      const fallar = (err: Error) => reject(new ErrorDeImpresion(err.message, !conectado))
-
-      const socket = net.createConnection({ host: this.host, port: this.port }, () => {
-        conectado = true
-        alConectar(socket, resolve, fallar)
-      })
-
-      socket.setTimeout(this.timeoutMs)
-      socket.on('timeout', () => {
-        socket.destroy()
-        fallar(
-          new Error(
-            conectado
-              ? `La impresora ${this.host}:${this.port} dejó de responder a mitad del ticket`
-              : `Tiempo de espera agotado conectando a ${this.host}:${this.port}`,
-          ),
-        )
-      })
-      socket.on('error', fallar)
-    })
-  }
 }
 
 // ---------------------------------------------------------------------------

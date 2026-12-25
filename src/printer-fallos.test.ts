@@ -45,13 +45,13 @@ describe('impresora de red', () => {
     expect((await falloDe(impresora.comprobar())).noSalio).toBe(true)
   })
 
-  it('comprobar no manda ni un byte', async () => {
-    let recibidos = 0
-    const { puerto, cerrar } = await servidor((s) => s.on('data', (d) => (recibidos += d.length)))
+  it('comprobar no manda nada que se imprima: solo pregunta el estado', async () => {
+    let recibidos = ''
+    const { puerto, cerrar } = await servidor((s) => s.on('data', (d) => (recibidos += d.toString('hex'))))
     await new NetworkPrinter('127.0.0.1', puerto).comprobar()
     await new Promise((r) => setTimeout(r, 30))
     await cerrar()
-    expect(recibidos).toBe(0)
+    expect(recibidos).toBe('100401100402100404')
   })
 })
 
