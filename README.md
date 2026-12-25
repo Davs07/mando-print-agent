@@ -216,6 +216,9 @@ git push origin vX.Y.Z
 GitHub Actions arma el instalador, prueba la app empaquetada, la actualización desde la versión
 publicada y la actualización automática; solo entonces publica.
 
+**Sube también los dos `.dmg`** (`gh release upload vX.Y.Z release/*.dmg`): GitHub Actions no los arma, y
+el panel los enlaza por «última versión». Si faltan, la descarga para Mac da 404.
+
 Sin GitHub Actions, lo mismo con Docker:
 
 ```bash
