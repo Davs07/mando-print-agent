@@ -1,25 +1,27 @@
-import { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Notification, shell, Tray } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
-import * as dotenv from 'dotenv'
 /**
- * ⚠️ Estos tres se importan de forma estática A PROPÓSITO.
- *
- * Antes se cargaban con `require('../src/…')` dentro de `startAgent`, con la
- * idea de que dotenv estuviera listo antes de evaluarlos. No hace falta:
- * ninguno lee `process.env` al importarse — `config.ts` lo hace dentro de
- * `loadConfig()`, y `printer.ts` y `agent.ts` solo al construirse.
- *
- * Y el `require` tenía un coste grave: rollup lo dejaba como externo, así que
- * en la app empaquetada resolvía a `out/src/config` —una ruta que no existe— y
- * encima `electron-builder` excluye `src/**`. Importándolos de verdad, entran
- * en el bundle.
+ * ⚠️ Estos se importan de forma estática A PROPÓSITO: con `require('../src/…')`
+ * rollup los dejaba fuera del bundle y la app empaquetada no los encontraba.
+ * Ninguno lee `process.env` al importarse.
  */
 import { loadConfig } from '../src/config'
-import { createPrinter } from '../src/printer'
-import { encodeTestTicket } from '../src/escpos'
+import { createPrinter, type Printer } from '../src/printer'
 import { PrintAgent } from '../src/agent'
-import type { AgentStatusEvent, JobEvent, JobResultEvent } from './ipc-types'
+import { conValores, hayToken, leerValores } from '../src/config-archivo'
+import { explicarFallo } from '../src/explicar'
+import { mensajeDe } from '../src/errores-impresion'
+import { iniciarActualizador, type Actualizador } from './actualizador'
+import type { EstadoDeActualizacion, EstadoDeConexion, EstadoDeLaApp, Respuesta, Valores } from './ipc-types'
+
+/**
+ * La ventana es texto y una lista: no necesita la GPU. Sin ella hay un proceso
+ * menos y se evitan las ventanas en negro de los drivers viejos de vídeo.
+ */
+app.disableHardwareAcceleration()
+// Sin esto Windows no enseña las notificaciones de la app instalada.
+app.setAppUserModelId('com.mando.print-agent')
 
 // ─── Rutas ────────────────────────────────────────────────────────────────────
 
@@ -79,36 +81,105 @@ function migrarConfigAntigua(): void {
   }
 }
 
-// ─── Estado del agente ────────────────────────────────────────────────────────
+/** Preferencias que no son del usuario: qué avisos ya vio y cómo hay que arrancar. */
+interface Marcas {
+  avisoDeBandeja?: boolean
+  arrancarOculta?: boolean
+}
+const rutaDeMarcas = () => path.join(app.getPath('userData'), 'marcas.json')
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let agent: any = null
-let mainWindow: BrowserWindow | null = null
-
-/**
- * Último estado conocido, para poder leerlo en la bandeja sin abrir la ventana.
- * Es lo único que ve el usuario cuando el agente corre minimizado.
- */
-let estadoActual = 'iniciando'
-
-const ETIQUETA_ESTADO: Record<AgentStatusEvent['status'], string> = {
-  connecting: 'conectando…',
-  connected: 'conectado',
-  disconnected: 'desconectado',
-  error: 'error',
+function leerMarcas(): Marcas {
+  try {
+    return (JSON.parse(fs.readFileSync(rutaDeMarcas(), 'utf8')) as Marcas) ?? {}
+  } catch {
+    return {}
+  }
 }
 
-// ─── Ventana principal ────────────────────────────────────────────────────────
+function ponerMarcas(cambios: Marcas): void {
+  try {
+    fs.writeFileSync(rutaDeMarcas(), JSON.stringify({ ...leerMarcas(), ...cambios }))
+  } catch {
+    // Como mucho se repite un aviso.
+  }
+}
+
+function leerEnv(): Valores {
+  try {
+    return leerValores(fs.readFileSync(getEnvPath(), 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+// ─── Estado ───────────────────────────────────────────────────────────────────
+
+let agent: PrintAgent | null = null
+let impresoraActual: Printer | null = null
+let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let actualizador: Actualizador | null = null
+
+let conexion: { estado: EstadoDeConexion; detalle?: string } = { estado: 'conectando' }
+let impresora: EstadoDeLaApp['impresora'] = { nombre: '', tipo: '', papel: '80mm', estado: 'desconocido' }
+let actualizacion: EstadoDeActualizacion = { estado: 'ninguna' }
+let ultimaActividad = Date.now()
+
+function estadoActual(): EstadoDeLaApp {
+  return {
+    version: app.getVersion(),
+    conexion,
+    impresora,
+    tickets: agent?.cola.resumen() ?? [],
+    actualizacion,
+    iniciarConWindows: iniciaConWindows(),
+  }
+}
+
+/** Una sola frase para la bandeja: es lo único que se ve con la ventana cerrada. */
+function resumenCorto(): string {
+  if (conexion.estado === 'sin_configurar') return 'falta configurarlo'
+  if (conexion.estado === 'error') return 'revisa la configuración'
+  if (conexion.estado === 'rechazado') return 'código no aceptado'
+  if (impresora.estado === 'falla') {
+    const n = agent?.cola.enEspera ?? 0
+    return n > 0 ? `la impresora no responde (${n} en espera)` : 'la impresora no responde'
+  }
+  if (conexion.estado === 'conectado') return 'listo para imprimir'
+  return conexion.estado === 'conectando' ? 'conectando…' : 'sin conexión con Mando'
+}
+
+let avisoPendiente = false
+/** Junta los cambios de un mismo instante en un solo envío. */
+function avisarCambio(): void {
+  if (avisoPendiente) return
+  avisoPendiente = true
+  setImmediate(() => {
+    avisoPendiente = false
+    refrescarBandeja()
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('estado', estadoActual())
+  })
+}
+
+function notificar(titulo: string, cuerpo: string): void {
+  // Con la ventana delante ya lo está viendo.
+  if (mainWindow?.isFocused() || !Notification.isSupported()) return
+  const aviso = new Notification({ title: titulo, body: cuerpo })
+  aviso.on('click', () => mostrarVentana())
+  aviso.show()
+}
+
+// ─── Ventana ──────────────────────────────────────────────────────────────────
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 920,
-    height: 640,
-    minWidth: 780,
+    width: 860,
+    height: 680,
+    minWidth: 620,
     minHeight: 520,
-    // También en la barra de tareas / Alt+Tab, no solo dentro de la ventana.
-    title: `Mando Print Agent v${app.getVersion()}`,
-    backgroundColor: '#030712',
+    title: 'Mando Print Agent',
+    // El mismo fondo de la página: así no parpadea al abrir.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1020' : '#fbfcfe',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -117,203 +188,27 @@ function createWindow(): void {
     },
   })
 
+  // La ventana solo enseña lo suyo: ni navega ni abre otras.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (e) => e.preventDefault())
+
   /**
-   * La X esconde la ventana en vez de destruirla: el agente tiene que seguir
-   * imprimiendo. Solo se cierra de verdad cuando se sale desde la bandeja.
+   * La X cierra la ventana de verdad, pero el agente sigue en la bandeja. Antes
+   * solo se escondía, y su proceso se quedaba ocupando memoria todo el día para
+   * no enseñar nada.
    */
-  mainWindow.on('close', (evento) => {
-    if (saliendoDeVerdad) return
-    evento.preventDefault()
-    mainWindow?.hide()
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    if (saliendoDeVerdad || leerMarcas().avisoDeBandeja) return
+    ponerMarcas({ avisoDeBandeja: true })
+    notificar('Mando sigue imprimiendo', 'Lo encuentras junto al reloj de Windows.')
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
-}
-
-// ─── Ciclo de vida del agente ─────────────────────────────────────────────────
-
-/**
- * La impresora del agente en marcha. Se guarda para poder CERRARLA al reiniciar
- * o salir: la de Windows mantiene un PowerShell residente y la serie un puerto
- * abierto, y sin cerrarlos cada reinicio dejaba uno huérfano.
- */
-let impresoraActual: Awaited<ReturnType<typeof createPrinter>> | null = null
-
-function cerrarImpresora(): void {
-  try {
-    impresoraActual?.close?.()
-  } catch {
-    // cerrar no debe impedir reiniciar ni salir
-  }
-  impresoraActual = null
-}
-
-async function startAgent(): Promise<void> {
-  if (agent) {
-    try {
-      agent.disconnect()
-    } catch {
-      // ignore
-    }
-    agent = null
-  }
-  cerrarImpresora()
-
-  const envPath = getEnvPath()
-  dotenv.config({ path: envPath, override: true })
-
-  try {
-    const config = loadConfig(envPath)
-    const printer = await createPrinter(config)
-    impresoraActual = printer
-    agent = new PrintAgent(config, printer)
-
-    agent.on('status', (event: AgentStatusEvent) => {
-      estadoActual = ETIQUETA_ESTADO[event.status] ?? event.status
-      refrescarMenuBandeja()
-      tray?.setToolTip(`Mando Print Agent — ${estadoActual}`)
-      mainWindow?.webContents.send('agent:status', event)
-    })
-    agent.on('job', (event: JobEvent) => {
-      mainWindow?.webContents.send('agent:job', event)
-    })
-    agent.on('result', (event: JobResultEvent) => {
-      mainWindow?.webContents.send('agent:result', event)
-    })
-
-    agent.connect()
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    estadoActual = `error: ${message}`
-    refrescarMenuBandeja()
-    tray?.setToolTip(`Mando Print Agent — ${estadoActual}`)
-    mainWindow?.webContents.send('agent:status', { status: 'error', message } satisfies AgentStatusEvent)
-  }
-}
-
-// ─── IPC Handlers ─────────────────────────────────────────────────────────────
-
-/**
- * `app.getVersion()` lee el campo `version` de `package.json` — empaquetado o
- * no, es el mismo dato que usa `electron-builder` para nombrar el instalador.
- * Un solo origen a propósito: el header ya mostraba "v1.0.0" fijo mientras
- * `package.json` iba por 1.1.1, y nadie lo notó porque no había forma de que
- * ese texto fallara al compilar.
- */
-ipcMain.handle('app:version', (): string => app.getVersion())
-
-ipcMain.handle('config:load', (): Record<string, string> | null => {
-  const envPath = getEnvPath()
-  if (!fs.existsSync(envPath)) return null
-
-  const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf-8'))
-  return parsed
-})
-
-ipcMain.handle('config:save', (_e, envVars: Record<string, string>): { ok: boolean; error?: string } => {
-  try {
-    const envPath = getEnvPath()
-
-    // Siembra los valores por defecto la primera vez.
-    if (!fs.existsSync(envPath)) {
-      const examplePath = getExamplePath()
-      if (fs.existsSync(examplePath)) {
-        fs.copyFileSync(examplePath, envPath)
-      }
-    }
-
-    let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : ''
-
-    for (const [key, value] of Object.entries(envVars)) {
-      const regex = new RegExp(`^${key}=.*$`, 'm')
-      if (regex.test(content)) {
-        content = content.replace(regex, `${key}=${value}`)
-      } else {
-        content += `\n${key}=${value}`
-      }
-    }
-
-    fs.writeFileSync(envPath, content.trimEnd() + '\n', 'utf-8')
-    dotenv.config({ path: envPath, override: true })
-
-    return { ok: true }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
-  }
-})
-
-ipcMain.handle('agent:restart', async (): Promise<void> => {
-  await startAgent()
-})
-
-/**
- * Imprime un ticket de prueba con la configuracion guardada.
- *
- * Recorre el mismo camino que un ticket real (loadConfig -> createPrinter ->
- * print), asi que si esto sale impreso, las comandas tambien saldran. Antes la
- * unica forma de verificar era esperar un pedido de verdad, y si estaba mal el
- * negocio se enteraba con un cliente delante.
- */
-ipcMain.handle('printer:test', async (): Promise<{ ok: boolean; error?: string }> => {
-  try {
-    const config = loadConfig(getEnvPath())
-    const printer = await createPrinter(config)
-    try {
-      await printer.print(encodeTestTicket(config.paperWidth ?? '80mm'))
-    } finally {
-      // Esta impresora es solo de la prueba: si no se cierra, cada clic en
-      // «Imprimir prueba» dejaría un PowerShell residente más.
-      printer.close?.()
-    }
-    return { ok: true }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
-  }
-})
-
-ipcMain.handle('app:open-env', (): void => {
-  void shell.openPath(getEnvPath())
-})
-
-/**
- * Impresoras instaladas en el sistema, para que el formulario ofrezca una lista
- * en vez de pedir el nombre a mano. El modo `windows` exige el nombre **exacto**
- * con el que figura en el sistema, y teclearlo mal es el error más fácil de
- * cometer y el más difícil de diagnosticar: la impresión falla sin más pista.
- */
-ipcMain.handle('printers:list', async (): Promise<string[]> => {
-  try {
-    const impresoras = await mainWindow?.webContents.getPrintersAsync()
-    return (impresoras ?? []).map((p) => p.name)
-  } catch {
-    return []
-  }
-})
-
-// ─── Bandeja del sistema ──────────────────────────────────────────────────────
-
-let tray: Tray | null = null
-/** Solo se sale de verdad desde el menú de la bandeja. */
-let saliendoDeVerdad = false
-
-function iconoBandeja(): Electron.NativeImage {
-  const candidatos = app.isPackaged
-    ? [path.join(process.resourcesPath, 'icon.png')]
-    : [path.join(app.getAppPath(), 'build', 'icon.png')]
-
-  for (const ruta of candidatos) {
-    if (fs.existsSync(ruta)) {
-      const img = nativeImage.createFromPath(ruta)
-      if (!img.isEmpty()) return img.resize({ width: 16, height: 16 })
-    }
-  }
-  // Sin icono la bandeja seguiría funcionando pero sería invisible en Windows,
-  // que es peor que no tenerla: el usuario no puede ni salir ni reabrir.
-  return nativeImage.createEmpty()
 }
 
 function mostrarVentana(): void {
@@ -326,92 +221,293 @@ function mostrarVentana(): void {
   mainWindow.focus()
 }
 
-function refrescarMenuBandeja(): void {
-  if (!tray) return
+// ─── Ciclo de vida del agente ─────────────────────────────────────────────────
 
+let arranque: Promise<void> = Promise.resolve()
+
+/**
+ * Un arranque detrás de otro. Dos a la vez (guardar y reiniciar seguidos) dejaban
+ * dos agentes conectados, y cada ticket salía dos veces.
+ */
+function startAgent(): Promise<void> {
+  arranque = arranque.then(arrancarAgente, arrancarAgente)
+  return arranque
+}
+
+async function pararAgente(maximoMs?: number): Promise<void> {
+  const anterior = agent
+  agent = null
+  if (anterior) await anterior.detener(maximoMs)
+  anterior?.removeAllListeners()
+  impresoraActual?.close?.()
+  impresoraActual = null
+}
+
+const ESTADO_DE_CONEXION: Record<string, EstadoDeConexion> = {
+  connecting: 'conectando',
+  connected: 'conectado',
+  disconnected: 'sin_conexion',
+  error: 'sin_conexion',
+  rejected: 'rechazado',
+}
+
+async function arrancarAgente(): Promise<void> {
+  await pararAgente()
+
+  const env = leerEnv()
+  impresora = {
+    nombre: nombreDeImpresora(env),
+    tipo: env.PRINTER_TYPE ?? '',
+    papel: env.PAPER_WIDTH ?? '80mm',
+    estado: 'desconocido',
+  }
+  if (app.isPackaged && !hayToken(env)) {
+    conexion = { estado: 'sin_configurar' }
+    avisarCambio()
+    return
+  }
+
+  conexion = { estado: 'conectando' }
+  avisarCambio()
+  try {
+    const config = loadConfig(getEnvPath())
+    impresora = { ...impresora, tipo: config.printerType, papel: config.paperWidth }
+    impresoraActual = await createPrinter(config)
+    const nuevo = new PrintAgent(config, impresoraActual, {
+      archivoDeCola: path.join(app.getPath('userData'), 'cola.json'),
+    })
+    agent = nuevo
+
+    nuevo.on('status', (e: { status: string; message?: string }) => {
+      conexion = { estado: ESTADO_DE_CONEXION[e.status] ?? 'sin_conexion', detalle: e.message }
+      avisarCambio()
+    })
+    nuevo.on('job', () => {
+      ultimaActividad = Date.now()
+    })
+    nuevo.on('cola', avisarCambio)
+    nuevo.on('impresora', (e: { ok: boolean; error?: string }) => {
+      const antes = impresora.estado
+      impresora = { ...impresora, estado: e.ok ? 'lista' : 'falla', error: e.ok ? undefined : e.error }
+      avisarCambio()
+      if (!e.ok && antes !== 'falla') avisarDelFallo(e.error)
+    })
+    nuevo.connect()
+  } catch (err) {
+    if (!hayToken(leerEnv())) {
+      conexion = { estado: 'sin_configurar' }
+    } else {
+      conexion = { estado: 'error', detalle: mensajeDe(err) }
+    }
+    avisarCambio()
+  }
+}
+
+function avisarDelFallo(error?: string): void {
+  // Se espera un poco: la cola todavía está decidiendo qué hace con el ticket.
+  setTimeout(() => {
+    if (impresora.estado !== 'falla') return
+    const { titulo, queHacer } = explicarFallo(error)
+    const n = agent?.cola.enEspera ?? 0
+    const espera = n === 0 ? '' : n === 1 ? ' Hay 1 ticket esperando.' : ` Hay ${n} tickets esperando.`
+    notificar(titulo, queHacer + espera)
+  }, 1_500)
+}
+
+function nombreDeImpresora(env: Valores): string {
+  switch (env.PRINTER_TYPE ?? 'network') {
+    case 'windows':
+      return env.PRINTER_NAME ?? ''
+    case 'serial':
+      return env.SERIAL_PATH ?? ''
+    case 'file':
+      return env.PRINTER_FILE_PATH ? path.basename(env.PRINTER_FILE_PATH) : ''
+    default:
+      return env.PRINTER_HOST ?? ''
+  }
+}
+
+// ─── IPC ──────────────────────────────────────────────────────────────────────
+
+ipcMain.handle('estado:leer', (): EstadoDeLaApp => estadoActual())
+
+ipcMain.handle('config:leer', () => {
+  const { MANDO_AGENT_TOKEN: _codigo, ...valores } = leerEnv()
+  return { valores, hayCodigo: hayToken(leerEnv()) }
+})
+
+ipcMain.handle('config:guardar', async (_e, valores: Valores): Promise<Respuesta> => {
+  try {
+    const cambios = { ...valores }
+    // Vacío = «no lo cambié»: la ventana nunca recibe el código guardado.
+    if (!cambios.MANDO_AGENT_TOKEN?.trim()) delete cambios.MANDO_AGENT_TOKEN
+    if (cambios.MANDO_BACKEND_URL !== undefined && !/^https?:\/\/\S+$/.test(cambios.MANDO_BACKEND_URL.trim())) {
+      return { ok: false, error: 'La dirección del servidor tiene que empezar con https://' }
+    }
+
+    const envPath = getEnvPath()
+    if (!fs.existsSync(envPath) && fs.existsSync(getExamplePath())) {
+      fs.copyFileSync(getExamplePath(), envPath)
+    }
+    const contenido = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : ''
+    fs.writeFileSync(envPath, conValores(contenido, cambios), 'utf8')
+  } catch (err) {
+    return { ok: false, error: `No se pudo guardar: ${mensajeDe(err)}` }
+  }
+  await startAgent()
+  return { ok: true }
+})
+
+/**
+ * La prueba va por el agente que está corriendo, no por una impresora aparte: es
+ * el mismo camino de un ticket real, y con una impresora por puerto COM abrirlo
+ * dos veces daba siempre «acceso denegado».
+ */
+ipcMain.handle('impresora:prueba', async (): Promise<Respuesta> => {
+  if (!agent) return { ok: false, error: conexion.detalle ?? 'Falta terminar la configuración' }
+  try {
+    await agent.imprimirPrueba()
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: mensajeDe(err) }
+  }
+})
+
+ipcMain.handle('cola:reintentar', () => agent?.cola.reintentarAhora())
+ipcMain.handle('cola:reimprimir', (_e, id: string) => agent?.cola.reimprimir(id) ?? false)
+ipcMain.handle('cola:confirmar', (_e, id: string) => agent?.cola.confirmarQueSalio(id) ?? false)
+ipcMain.handle('cola:descartar', (_e, id: string) => agent?.cola.descartar(id) ?? false)
+
+/** El modo `windows` exige el nombre exacto: se ofrece la lista en vez de pedirlo a mano. */
+ipcMain.handle('impresoras:listar', async (): Promise<string[]> => {
+  try {
+    return ((await mainWindow?.webContents.getPrintersAsync()) ?? []).map((p) => p.name)
+  } catch {
+    return []
+  }
+})
+
+ipcMain.handle('app:abrir-config', () => void shell.openPath(getEnvPath()))
+ipcMain.handle('app:inicio-con-windows', (_e, activo: boolean) => ponerInicioConWindows(activo === true))
+ipcMain.handle('app:actualizar', () => actualizador?.instalar(false))
+
+// ─── Bandeja del sistema ──────────────────────────────────────────────────────
+
+/** Solo se sale de verdad desde el menú de la bandeja. */
+let saliendoDeVerdad = false
+
+/**
+ * Los `args` van también al LEER: Windows compara la entrada completa, y sin
+ * ellos la casilla salía siempre desmarcada aunque estuviera activo.
+ */
+const ENTRADA_DE_INICIO = { args: ['--oculto'] }
+const iniciaConWindows = (): boolean => app.isPackaged && app.getLoginItemSettings(ENTRADA_DE_INICIO).openAtLogin
+
+function ponerInicioConWindows(activo: boolean): void {
+  if (!app.isPackaged) return
+  app.setLoginItemSettings({ ...ENTRADA_DE_INICIO, openAtLogin: activo })
+  avisarCambio()
+}
+
+function iconoBandeja(): Electron.NativeImage {
+  const ruta = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.png')
+    : path.join(app.getAppPath(), 'build', 'icon.png')
+  const img = nativeImage.createFromPath(ruta)
+  return img.isEmpty() ? img : img.resize({ width: 16, height: 16 })
+}
+
+let menuPintado = ''
+function refrescarBandeja(): void {
+  if (!tray) return
+  const texto = resumenCorto()
+  const inicio = iniciaConWindows()
+  // Repintar el menú lo cierra si alguien lo tiene abierto: solo si cambió algo.
+  if (menuPintado === `${texto}|${inicio}`) return
+  menuPintado = `${texto}|${inicio}`
+
+  tray.setToolTip(`Mando Print Agent: ${texto}`)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: `Estado: ${estadoActual}`, enabled: false },
+      { label: texto.charAt(0).toUpperCase() + texto.slice(1), enabled: false },
       { type: 'separator' },
-      { label: 'Abrir Mando Print Agent', click: () => mostrarVentana() },
+      { label: 'Abrir', click: () => mostrarVentana() },
       { label: 'Reiniciar agente', click: () => void startAgent() },
       { type: 'separator' },
       {
         label: 'Iniciar con Windows',
         type: 'checkbox',
-        checked: app.getLoginItemSettings().openAtLogin,
-        click: (item) => {
-          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--oculto'] })
-        },
+        checked: inicio,
+        click: (item) => ponerInicioConWindows(item.checked),
       },
       { type: 'separator' },
-      {
-        label: 'Salir',
-        click: () => {
-          saliendoDeVerdad = true
-          app.quit()
-        },
-      },
+      { label: 'Salir (deja de imprimir)', click: () => app.quit() },
     ]),
   )
 }
 
-function crearBandeja(): void {
-  tray = new Tray(iconoBandeja())
-  tray.setToolTip('Mando Print Agent')
-  tray.on('double-click', () => mostrarVentana())
-  refrescarMenuBandeja()
-}
-
-// ─── App lifecycle ────────────────────────────────────────────────────────────
+// ─── Arranque y salida ────────────────────────────────────────────────────────
 
 /**
  * ⚠️ Dos copias del agente conectadas con el mismo token imprimirían **cada
  * ticket por duplicado**. El bloqueo de instancia única lo impide y, de paso,
  * hace que abrir el acceso directo otra vez muestre la ventana que ya existe.
  */
-const tieneElBloqueo = app.requestSingleInstanceLock()
-
-if (!tieneElBloqueo) {
+if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => mostrarVentana())
 
-  app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     migrarConfigAntigua()
-    createWindow()
-    crearBandeja()
+    tray = new Tray(iconoBandeja())
+    tray.on('click', () => mostrarVentana())
+    refrescarBandeja()
 
-    mainWindow!.webContents.once('did-finish-load', () => {
-      void startAgent()
+    // Arrancado por Windows o tras actualizarse solo: trabaja en la bandeja sin
+    // robarle la pantalla a nadie. Si falta configurarlo, sí hay que enseñarlo.
+    const oculta = process.argv.includes('--oculto') || leerMarcas().arrancarOculta === true
+    if (leerMarcas().arrancarOculta) ponerMarcas({ arrancarOculta: false })
+    const faltaConfigurar = app.isPackaged && !hayToken(leerEnv())
+    if (!oculta || faltaConfigurar) createWindow()
+
+    actualizador = iniciarActualizador({
+      alCambiar: (e) => {
+        actualizacion = e
+        avisarCambio()
+      },
+      hayCalma: (ms) => !mainWindow && (agent?.cola.enEspera ?? 0) === 0 && Date.now() - ultimaActividad > ms,
+      prepararReinicio: async (seguirOculta) => {
+        ponerMarcas({ arrancarOculta: seguirOculta })
+        await pararAgente(10_000)
+        yaParado = true
+      },
+      // eslint-disable-next-line no-console
+      log: (mensaje) => console.log(`[actualizador] ${mensaje}`),
     })
 
-    // Arrancado por el autostart de Windows: el agente trabaja en la bandeja
-    // sin robarle la pantalla a nadie.
-    if (process.argv.includes('--oculto')) mainWindow?.hide()
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
-      else mostrarVentana()
-    })
+    await startAgent()
   })
 }
 
 /**
- * ⚠️ NO se cierra la aplicación al cerrar la ventana.
- *
- * Un agente de impresión que muere cuando cierras la ventana no es un agente:
- * el local dejaría de imprimir en cuanto alguien pulsa la X, sin ningún aviso.
- * La ventana solo es el panel de configuración; el agente vive en la bandeja.
+ * ⚠️ NO se cierra la aplicación al cerrar la ventana: el local dejaría de
+ * imprimir en cuanto alguien pulsa la X. Se sale desde la bandeja.
  */
 app.on('window-all-closed', () => {
-  // Deliberadamente vacío: se sale desde la bandeja.
+  // Deliberadamente vacío.
 })
 
-app.on('before-quit', () => {
+let yaParado = false
+app.on('before-quit', (evento) => {
   saliendoDeVerdad = true
-  if (agent) {
-    try { agent.disconnect() } catch { /* ignore */ }
-  }
-  cerrarImpresora()
+  if (yaParado) return
+  // Se espera al ticket que está saliendo: si no, quedaría «por confirmar».
+  evento.preventDefault()
+  void pararAgente(5_000)
+    .catch(() => undefined)
+    .finally(() => {
+      yaParado = true
+      app.quit()
+    })
 })

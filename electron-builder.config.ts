@@ -3,6 +3,11 @@ import type { Configuration } from 'electron-builder'
 const config: Configuration = {
   appId: 'com.mando.print-agent',
   productName: 'Mando Print Agent',
+  /**
+   * Solo los idiomas que se usan. Chromium trae más de 50 y la ventana está en
+   * español: el resto solo engordaba el instalador.
+   */
+  electronLanguages: ['es', 'es-419', 'en-US'],
   directories: {
     output: 'release',
     buildResources: 'build',

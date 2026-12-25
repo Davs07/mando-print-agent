@@ -1,0 +1,108 @@
+import type { EstadoDeLaApp, TicketEnPantalla } from '../electron/ipc-types'
+import { explicarFallo } from '../src/explicar'
+
+export type Tono = 'bien' | 'aviso' | 'mal' | 'neutro' | 'info'
+export type Accion = 'prueba' | 'reintentar' | 'configurar'
+
+export interface ResumenGeneral {
+  tono: Tono
+  titulo: string
+  detalle: string
+  accion?: { tipo: Accion; texto: string }
+  /** El error original, para soporte. */
+  tecnico?: string
+}
+
+const contar = (n: number, uno: string, varios: string) => (n === 1 ? `1 ${uno}` : `${n} ${varios}`)
+
+/**
+ * Lo primero que se lee: ¿está imprimiendo, y si no, qué hago? Un problema a la
+ * vez y en el orden en que hay que resolverlos.
+ */
+export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
+  const esperando = e.tickets.filter((t) => t.estado === 'en_espera').length
+
+  if (e.conexion.estado === 'error') {
+    const { titulo, queHacer } = explicarFallo(e.conexion.detalle)
+    return {
+      tono: 'mal',
+      titulo,
+      detalle: queHacer,
+      accion: { tipo: 'configurar', texto: 'Abrir configuración' },
+      tecnico: e.conexion.detalle,
+    }
+  }
+  if (e.conexion.estado === 'rechazado') {
+    return {
+      tono: 'mal',
+      titulo: 'Mando no aceptó el código',
+      detalle: 'Si no lo cambiaste, puede ser algo pasajero: seguimos probando. Si no se arregla, pega un código nuevo.',
+      accion: { tipo: 'configurar', texto: 'Cambiar el código' },
+    }
+  }
+  if (e.impresora.estado === 'falla') {
+    const { titulo, queHacer } = explicarFallo(e.impresora.error)
+    return {
+      tono: 'mal',
+      titulo,
+      detalle:
+        esperando > 0
+          ? `${queHacer} ${contar(esperando, 'ticket espera y saldrá solo', 'tickets esperan y saldrán solos')}.`
+          : queHacer,
+      accion:
+        esperando > 0 ? { tipo: 'reintentar', texto: 'Reintentar ahora' } : { tipo: 'prueba', texto: 'Imprimir prueba' },
+      tecnico: e.impresora.error,
+    }
+  }
+  if (e.conexion.estado === 'sin_conexion') {
+    return {
+      tono: 'aviso',
+      titulo: 'Sin conexión con Mando',
+      detalle: 'Revisa el internet de esta PC. Volvemos a conectar solos, pero mientras tanto los pedidos no llegan aquí.',
+      tecnico: e.conexion.detalle,
+    }
+  }
+  if (e.conexion.estado !== 'conectado') {
+    return { tono: 'neutro', titulo: 'Conectando con Mando', detalle: 'Tarda unos segundos.' }
+  }
+  return {
+    tono: 'bien',
+    titulo: 'Lista para imprimir',
+    detalle: 'Los pedidos salen solos. Puedes cerrar esta ventana: seguimos junto al reloj de Windows.',
+    accion: { tipo: 'prueba', texto: 'Imprimir prueba' },
+  }
+}
+
+export function nombreDelTicket(t: Pick<TicketEnPantalla, 'tipo' | 'preventa' | 'tipoDoc'>): string {
+  switch (t.tipo) {
+    case 'RECEIPT':
+      return t.preventa ? 'Precuenta' : 'Comprobante'
+    case 'KITCHEN':
+      return 'Comanda'
+    case 'CASH_CLOSE':
+      return 'Cierre de caja'
+    case 'ELECTRONIC':
+      // Catálogo 01 de SUNAT.
+      return t.tipoDoc === '01' ? 'Factura' : t.tipoDoc === '03' ? 'Boleta' : 'Comprobante electrónico'
+    default:
+      return 'Documento desconocido'
+  }
+}
+
+export const ETIQUETA_DE_ESTADO: Record<TicketEnPantalla['estado'], { texto: string; tono: Tono }> = {
+  en_espera: { texto: 'En espera', tono: 'aviso' },
+  imprimiendo: { texto: 'Imprimiendo', tono: 'info' },
+  impreso: { texto: 'Impreso', tono: 'bien' },
+  por_confirmar: { texto: 'Por confirmar', tono: 'aviso' },
+  fallido: { texto: 'No se imprimió', tono: 'mal' },
+  vencido: { texto: 'No salió a tiempo', tono: 'mal' },
+  descartado: { texto: 'Descartado', tono: 'neutro' },
+}
+
+/** Los que necesitan que alguien decida. El resto se resuelve solo. */
+export const pideDecision = (t: TicketEnPantalla): boolean =>
+  t.estado === 'por_confirmar' || t.estado === 'vencido' || t.estado === 'fallido'
+
+export function hora(ms: number): string {
+  return new Date(ms).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false })
+}

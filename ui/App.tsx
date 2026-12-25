@@ -1,83 +1,54 @@
 import { useEffect, useState } from 'react'
-import StatusCard from './components/StatusCard'
-import PrinterConfigForm from './components/PrinterConfigForm'
-import JobLog from './components/JobLog'
-import type { AgentStatusEvent, JobEvent, JobResultEvent } from '../electron/ipc-types'
-
-interface JobEntry extends JobEvent {
-  success?: boolean
-  error?: string
-}
+import { Settings } from 'lucide-react'
+import type { EstadoDeLaApp } from '../electron/ipc-types'
+import Configuracion from './components/Configuracion'
+import PrimerosPasos from './components/PrimerosPasos'
+import Principal from './components/Principal'
+import { Boton } from './components/piezas'
 
 export default function App() {
-  const [status, setStatus] = useState<AgentStatusEvent>({ status: 'connecting' })
-  const [jobs, setJobs] = useState<JobEntry[]>([])
-  const [config, setConfig] = useState<Record<string, string> | null>(null)
-  // `null` mientras carga: no se muestra ningun numero hasta tener el real, en
-  // vez de arriesgarse a mostrar uno fijo que se desactualiza sin avisar (era
-  // "v1.0.0" a mano mientras el instalador ya iba en 1.1.1).
-  const [version, setVersion] = useState<string | null>(null)
+  const [estado, setEstado] = useState<EstadoDeLaApp | null>(null)
+  const [vista, setVista] = useState<'principal' | 'config' | 'pasos'>('principal')
 
-  // Load config & subscribe to IPC events
   useEffect(() => {
-    void window.api.loadConfig().then(setConfig)
-    void window.api.getVersion().then(setVersion)
-
-    const off1 = window.api.onAgentStatus(setStatus)
-    const off2 = window.api.onAgentJob((job) => {
-      setJobs((prev) => [{ ...job }, ...prev].slice(0, 100))
-    })
-    const off3 = window.api.onAgentResult((result) => {
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.jobId === result.jobId
-            ? { ...j, success: result.success, error: result.error }
-            : j,
-        ),
-      )
-    })
-
-    return () => {
-      off1()
-      off2()
-      off3()
+    const recibir = (e: EstadoDeLaApp) => {
+      setEstado(e)
+      // Entrar a los pasos es automático; salir, no: al guardar la impresora ya
+      // está «configurado», pero todavía falta la prueba.
+      if (e.conexion.estado === 'sin_configurar') setVista('pasos')
     }
+    const soltar = window.api.alCambiar(recibir)
+    void window.api.leerEstado().then(recibir)
+    return soltar
   }, [])
 
-  async function handleSave(data: Record<string, string>) {
-    const res = await window.api.saveConfig(data)
-    if (res.ok) {
-      setConfig(data)
-      await window.api.restartAgent()
-    } else {
-      alert(`Error al guardar: ${res.error ?? 'desconocido'}`)
-    }
-  }
+  if (!estado) return null
+  const negocio = estado.tickets.find((t) => t.negocio)?.negocio
 
   return (
-    <div className="flex flex-col h-screen bg-gray-950 text-gray-100 font-sans select-none">
-      {/* Header */}
-      <header className="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-900 shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xl">🖨</span>
-          <span className="font-semibold text-white tracking-tight">Mando Print Agent</span>
-          {version && <span className="text-xs text-gray-500 font-mono">v{version}</span>}
+    <div className="flex h-screen flex-col select-none">
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-linea bg-tarjeta px-6 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden className="simbolo-mando size-6 shrink-0 text-marca-fuerte" />
+          <span className="shrink-0 font-bold tracking-tight">Mando Impresión</span>
+          {negocio && <span className="truncate text-[13px] text-secundario">{negocio}</span>}
         </div>
-        <StatusCard status={status} />
+        {vista === 'principal' && (
+          <Boton variante="discreto" onClick={() => setVista('config')} className="-mr-2 px-3!">
+            <Settings size={17} aria-hidden /> Configuración
+          </Boton>
+        )}
       </header>
 
-      {/* Body */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left panel — Config */}
-        <aside className="w-80 shrink-0 border-r border-gray-800 overflow-y-auto">
-          <PrinterConfigForm initial={config} onSave={handleSave} />
-        </aside>
-
-        {/* Right panel — Job log */}
-        <main className="flex-1 overflow-hidden">
-          <JobLog jobs={jobs} />
-        </main>
-      </div>
+      {vista === 'pasos' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <PrimerosPasos alTerminar={() => setVista('principal')} />
+        </div>
+      ) : vista === 'config' ? (
+        <Configuracion estado={estado} alSalir={() => setVista('principal')} />
+      ) : (
+        <Principal estado={estado} abrirConfig={() => setVista('config')} />
+      )}
     </div>
   )
 }

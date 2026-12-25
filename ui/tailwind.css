@@ -1,1 +1,108 @@
 @import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+/*
+ * Los tokens del panel (Mando Business): `packages/config-tailwind/tokens.css`
+ * del monorepo. Si cambian allá, se cambian aquí; no se inventan colores nuevos.
+ */
+:root {
+  color-scheme: light dark;
+  --fondo: #fbfcfe;
+  --tarjeta: #ffffff;
+  --tinta: #0b1020;
+  --secundario: #5a6473;
+  --linea: #e6eaf1;
+  --linea-campo: #dfe3ec;
+  --apagado: #f4f6fa;
+  --marca: #2563eb;
+  --marca-fuerte: #1d4ed8;
+  --info: #2563eb;
+  --info-fondo: #eef3fe;
+  --bien: #15803d;
+  --bien-fondo: #e7f6ec;
+  --aviso: #8f5a04;
+  --aviso-fondo: #fff4e0;
+  --mal: #c2372e;
+  --mal-fondo: #fdecea;
+  --neutro: #3a4253;
+  --neutro-fondo: #f1f3f8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #0b1020;
+    --tarjeta: #0c1226;
+    --tinta: #f7f8fb;
+    --secundario: #a6aebc;
+    --linea: #1b2547;
+    --linea-campo: #2a3660;
+    --apagado: #131b35;
+    --marca: #2563eb;
+    --marca-fuerte: #3b82f6;
+    --info: #8fb4ff;
+    --info-fondo: #1a2a52;
+    --bien: #5fd68a;
+    --bien-fondo: #123324;
+    --aviso: #f5b84a;
+    --aviso-fondo: #3a2a0c;
+    --mal: #ff8a80;
+    --mal-fondo: #3d1816;
+    --neutro: #c3cad6;
+    --neutro-fondo: #232b44;
+  }
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI", system-ui, sans-serif;
+  --color-fondo: var(--fondo);
+  --color-tarjeta: var(--tarjeta);
+  --color-tinta: var(--tinta);
+  --color-secundario: var(--secundario);
+  --color-linea: var(--linea);
+  --color-linea-campo: var(--linea-campo);
+  --color-apagado: var(--apagado);
+  --color-marca: var(--marca);
+  --color-marca-fuerte: var(--marca-fuerte);
+  --color-info: var(--info);
+  --color-info-fondo: var(--info-fondo);
+  --color-bien: var(--bien);
+  --color-bien-fondo: var(--bien-fondo);
+  --color-aviso: var(--aviso);
+  --color-aviso-fondo: var(--aviso-fondo);
+  --color-mal: var(--mal);
+  --color-mal-fondo: var(--mal-fondo);
+  --color-neutro: var(--neutro);
+  --color-neutro-fondo: var(--neutro-fondo);
+  --radius-control: 13px;
+  --radius-tarjeta: 16px;
+  --ease-mando: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+body {
+  background: var(--fondo);
+  color: var(--tinta);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* En `base` para que `outline-none` pueda quitarlo donde el foco lo pone el código. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--marca-fuerte);
+    outline-offset: 2px;
+  }
+}
+
+/* El símbolo de la marca toma el color del texto que lo rodea. */
+.simbolo-mando {
+  background: currentColor;
+  mask: url("./mando-simbolo.svg") center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

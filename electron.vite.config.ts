@@ -53,7 +53,25 @@ export default defineConfig({
   },
   renderer: {
     root: 'ui',
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        // Solo en el build: el servidor de desarrollo necesita scripts en línea.
+        name: 'politica-de-contenido',
+        apply: 'build',
+        transformIndexHtml: () => [
+          {
+            tag: 'meta',
+            injectTo: 'head-prepend',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:",
+            },
+          },
+        ],
+      },
+    ],
     build: {
       rollupOptions: {
         input: 'ui/index.html',
