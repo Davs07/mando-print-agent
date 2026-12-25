@@ -13,6 +13,7 @@ import {
   encodeReceiptTicket as encodeReceiptTicketShared,
   type CashCloseData,
   type DatosFiscales,
+  type ImagenDeLogo,
   type TicketOrder,
 } from './vendor/printing'
 
@@ -44,6 +45,8 @@ export interface PrintBranding {
    */
   receiptFormatConfig?: string
   kitchenFormatConfig?: string
+  /** El logo ya preparado; sin él, el bloque del logo no ocupa papel. */
+  logo?: ImagenDeLogo | null
 }
 
 // ---------------------------------------------------------------------------
@@ -306,11 +309,11 @@ export function encodeKitchenTicket(
  * que un ticket de verdad —mismo encoder, mismo transporte, mismo corte—, asi
  * que si sale impreso, los reales tambien saldran.
  */
-export function encodeTestTicket(paperWidth: PaperWidth = '80mm'): Uint8Array {
+export function encodeTestTicket(paperWidth: PaperWidth = '80mm', nombre?: string): Uint8Array {
   const columns = paperWidth === '58mm' ? 32 : 48
   const encoder = new ReceiptPrinterEncoder({ columns })
 
-  return encoder
+  encoder
     .initialize()
     .align('center')
     .bold(true)
@@ -326,6 +329,9 @@ export function encodeTestTicket(paperWidth: PaperWidth = '80mm'): Uint8Array {
     .line('Si lees esto, la impresora quedo')
     .line('bien configurada.')
     .newline()
+  // Con dos ticketeras, el papel dice cuál es: así se comprueba que no están cambiadas.
+  if (nombre) encoder.line(`Impresora: ${nombre}`)
+  return encoder
     .line(`Ancho de papel: ${paperWidth}`)
     .line(`Fecha: ${new Date().toLocaleString('es-PE')}`)
     .newline()

@@ -7,13 +7,22 @@ import * as fs from 'fs'
  * Ninguno lee `process.env` al importarse.
  */
 import { loadConfig } from '../src/config'
-import { createPrinter, type Printer } from '../src/printer'
+import { crearImpresoras, type Printer } from '../src/printer'
 import { PrintAgent } from '../src/agent'
+import { claveDeImpresora, nombreDeImpresora, puestosEnUso } from '../src/claves-de-impresora'
+import { rgbaDesdeBgraPremultiplicado, type DecodificarImagen } from '../src/logo'
 import { conValores, hayToken, leerValores } from '../src/config-archivo'
 import { explicarFallo } from '../src/explicar'
 import { mensajeDe } from '../src/errores-impresion'
 import { iniciarActualizador, type Actualizador } from './actualizador'
-import type { EstadoDeActualizacion, EstadoDeConexion, EstadoDeLaApp, Respuesta, Valores } from './ipc-types'
+import type {
+  EstadoDeActualizacion,
+  EstadoDeConexion,
+  EstadoDeLaApp,
+  ImpresoraEnPantalla,
+  Respuesta,
+  Valores,
+} from './ipc-types'
 
 /**
  * La ventana es texto y una lista: no necesita la GPU. Sin ella hay un proceso
@@ -115,13 +124,13 @@ function leerEnv(): Valores {
 // ─── Estado ───────────────────────────────────────────────────────────────────
 
 let agent: PrintAgent | null = null
-let impresoraActual: Printer | null = null
+let abiertas: Printer[] = []
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let actualizador: Actualizador | null = null
 
 let conexion: { estado: EstadoDeConexion; detalle?: string } = { estado: 'conectando' }
-let impresora: EstadoDeLaApp['impresora'] = { nombre: '', tipo: '', papel: '80mm', estado: 'desconocido' }
+let impresoras: ImpresoraEnPantalla[] = impresorasDe({})
 let actualizacion: EstadoDeActualizacion = { estado: 'ninguna' }
 let ultimaActividad = Date.now()
 
@@ -129,8 +138,8 @@ function estadoActual(): EstadoDeLaApp {
   return {
     version: app.getVersion(),
     conexion,
-    impresora,
-    tickets: agent?.cola.resumen() ?? [],
+    impresoras,
+    tickets: agent?.tickets() ?? [],
     actualizacion,
     iniciarConWindows: iniciaConWindows(),
   }
@@ -141,9 +150,11 @@ function resumenCorto(): string {
   if (conexion.estado === 'sin_configurar') return 'falta configurarlo'
   if (conexion.estado === 'error') return 'revisa la configuración'
   if (conexion.estado === 'rechazado') return 'código no aceptado'
-  if (impresora.estado === 'falla') {
-    const n = agent?.cola.enEspera ?? 0
-    return n > 0 ? `la impresora no responde (${n} en espera)` : 'la impresora no responde'
+  const falla = impresoras.find((i) => i.estado === 'falla')
+  if (falla) {
+    const n = agent?.enEspera(falla.id) ?? 0
+    const cual = impresoras.length > 1 ? `«${falla.nombre}»` : 'la impresora'
+    return n > 0 ? `${cual} no responde (${n} en espera)` : `${cual} no responde`
   }
   if (conexion.estado === 'conectado') return 'listo para imprimir'
   return conexion.estado === 'conectando' ? 'conectando…' : 'sin conexión con Mando'
@@ -239,8 +250,16 @@ async function pararAgente(maximoMs?: number): Promise<void> {
   agent = null
   if (anterior) await anterior.detener(maximoMs)
   anterior?.removeAllListeners()
-  impresoraActual?.close?.()
-  impresoraActual = null
+  for (const impresora of abiertas) impresora.close?.()
+  abiertas = []
+}
+
+/** El logo del ticket: Electron ya sabe leer PNG y JPG, sin una dependencia más. */
+const decodificarImagen: DecodificarImagen = (bytes) => {
+  const imagen = nativeImage.createFromBuffer(Buffer.from(bytes))
+  if (imagen.isEmpty()) return null
+  const { width, height } = imagen.getSize()
+  return { rgba: rgbaDesdeBgraPremultiplicado(imagen.toBitmap()), ancho: width, alto: height }
 }
 
 const ESTADO_DE_CONEXION: Record<string, EstadoDeConexion> = {
@@ -255,12 +274,7 @@ async function arrancarAgente(): Promise<void> {
   await pararAgente()
 
   const env = leerEnv()
-  impresora = {
-    nombre: nombreDeImpresora(env),
-    tipo: env.PRINTER_TYPE ?? '',
-    papel: env.PAPER_WIDTH ?? '80mm',
-    estado: 'desconocido',
-  }
+  impresoras = impresorasDe(env)
   if (app.isPackaged && !hayToken(env)) {
     conexion = { estado: 'sin_configurar' }
     avisarCambio()
@@ -271,10 +285,11 @@ async function arrancarAgente(): Promise<void> {
   avisarCambio()
   try {
     const config = loadConfig(getEnvPath())
-    impresora = { ...impresora, tipo: config.printerType, papel: config.paperWidth }
-    impresoraActual = await createPrinter(config)
-    const nuevo = new PrintAgent(config, impresoraActual, {
+    const listas = await crearImpresoras(config.impresoras)
+    abiertas = listas.impresoras.map((i) => i.printer)
+    const nuevo = new PrintAgent(config, listas.impresoras, {
       archivoDeCola: path.join(app.getPath('userData'), 'cola.json'),
+      decodificarImagen,
     })
     agent = nuevo
 
@@ -286,11 +301,13 @@ async function arrancarAgente(): Promise<void> {
       ultimaActividad = Date.now()
     })
     nuevo.on('cola', avisarCambio)
-    nuevo.on('impresora', (e: { ok: boolean; error?: string }) => {
-      const antes = impresora.estado
-      impresora = { ...impresora, estado: e.ok ? 'lista' : 'falla', error: e.ok ? undefined : e.error }
+    nuevo.on('impresora', (e: { id: string; ok: boolean; error?: string }) => {
+      const antes = impresoras.find((i) => i.id === e.id)?.estado
+      impresoras = impresoras.map((i) =>
+        i.id === e.id ? { ...i, estado: e.ok ? 'lista' : 'falla', error: e.ok ? undefined : e.error } : i,
+      )
       avisarCambio()
-      if (!e.ok && antes !== 'falla') avisarDelFallo(e.error)
+      if (!e.ok && antes !== 'falla') avisarDelFallo(e.id, e.error)
     })
     nuevo.connect()
   } catch (err) {
@@ -303,28 +320,34 @@ async function arrancarAgente(): Promise<void> {
   }
 }
 
-function avisarDelFallo(error?: string): void {
+function avisarDelFallo(id: string, error?: string): void {
   // Se espera un poco: la cola todavía está decidiendo qué hace con el ticket.
   setTimeout(() => {
-    if (impresora.estado !== 'falla') return
+    const falla = impresoras.find((i) => i.id === id && i.estado === 'falla')
+    if (!falla) return
     const { titulo, queHacer } = explicarFallo(error)
-    const n = agent?.cola.enEspera ?? 0
+    const n = agent?.enEspera(id) ?? 0
     const espera = n === 0 ? '' : n === 1 ? ' Hay 1 ticket esperando.' : ` Hay ${n} tickets esperando.`
-    notificar(titulo, queHacer + espera)
+    notificar(impresoras.length > 1 ? `${falla.nombre}: ${titulo}` : titulo, queHacer + espera)
   }, 1_500)
 }
 
-function nombreDeImpresora(env: Valores): string {
-  switch (env.PRINTER_TYPE ?? 'network') {
-    case 'windows':
-      return env.PRINTER_NAME ?? ''
-    case 'serial':
-      return env.SERIAL_PATH ?? ''
-    case 'file':
-      return env.PRINTER_FILE_PATH ? path.basename(env.PRINTER_FILE_PATH) : ''
-    default:
-      return env.PRINTER_HOST ?? ''
-  }
+function impresorasDe(env: Valores): ImpresoraEnPantalla[] {
+  return puestosEnUso(env).map((id) => {
+    const valor = (dato: Parameters<typeof claveDeImpresora>[1]) => env[claveDeImpresora(id, dato)] ?? ''
+    const tipo = valor('TYPE') || 'network'
+    const destino =
+      { windows: valor('NAME'), serial: valor('SERIAL_PATH'), file: path.basename(valor('FILE_PATH')) }[tipo] ??
+      valor('HOST')
+    return {
+      id,
+      nombre: nombreDeImpresora(id, valor('LABEL')),
+      destino,
+      tipo,
+      papel: valor('PAPER_WIDTH') || '80mm',
+      estado: 'desconocido',
+    }
+  })
 }
 
 // ─── IPC ──────────────────────────────────────────────────────────────────────
@@ -363,20 +386,20 @@ ipcMain.handle('config:guardar', async (_e, valores: Valores): Promise<Respuesta
  * el mismo camino de un ticket real, y con una impresora por puerto COM abrirlo
  * dos veces daba siempre «acceso denegado».
  */
-ipcMain.handle('impresora:prueba', async (): Promise<Respuesta> => {
+ipcMain.handle('impresora:prueba', async (_e, id?: string): Promise<Respuesta> => {
   if (!agent) return { ok: false, error: conexion.detalle ?? 'Falta terminar la configuración' }
   try {
-    await agent.imprimirPrueba()
+    await agent.imprimirPrueba(id)
     return { ok: true }
   } catch (err) {
     return { ok: false, error: mensajeDe(err) }
   }
 })
 
-ipcMain.handle('cola:reintentar', () => agent?.cola.reintentarAhora())
-ipcMain.handle('cola:reimprimir', (_e, id: string) => agent?.cola.reimprimir(id) ?? false)
-ipcMain.handle('cola:confirmar', (_e, id: string) => agent?.cola.confirmarQueSalio(id) ?? false)
-ipcMain.handle('cola:descartar', (_e, id: string) => agent?.cola.descartar(id) ?? false)
+ipcMain.handle('cola:reintentar', () => agent?.reintentarAhora())
+ipcMain.handle('cola:reimprimir', (_e, id: string) => agent?.reimprimir(id) ?? false)
+ipcMain.handle('cola:confirmar', (_e, id: string) => agent?.confirmarQueSalio(id) ?? false)
+ipcMain.handle('cola:descartar', (_e, id: string) => agent?.descartar(id) ?? false)
 
 /** El modo `windows` exige el nombre exacto: se ofrece la lista en vez de pedirlo a mano. */
 ipcMain.handle('impresoras:listar', async (): Promise<string[]> => {
@@ -476,7 +499,7 @@ if (!app.requestSingleInstanceLock()) {
         actualizacion = e
         avisarCambio()
       },
-      hayCalma: (ms) => !mainWindow && (agent?.cola.enEspera ?? 0) === 0 && Date.now() - ultimaActividad > ms,
+      hayCalma: (ms) => !mainWindow && (agent?.enEspera() ?? 0) === 0 && Date.now() - ultimaActividad > ms,
       prepararReinicio: async (seguirOculta) => {
         ponerMarcas({ arrancarOculta: seguirOculta })
         await pararAgente(10_000)

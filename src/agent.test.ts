@@ -74,6 +74,7 @@ const baseConfig: PrintAgentConfig = {
   heartbeatIntervalMs: 25_000,
   paperWidth: '80mm',
   logLevel: 'error', // silenciar logs en tests
+  impresoras: [],
 }
 
 const makePrinter = (): Printer => ({
@@ -366,7 +367,8 @@ describe('handshake con el backend', () => {
     expect(opciones.auth).toEqual({
       token: 'mpag_test',
       version,
-      capacidades: ['PREVENTA', 'CASH_CLOSE', 'ELECTRONICO'],
+      capacidades: ['PREVENTA', 'CASH_CLOSE', 'ELECTRONICO', 'IMPRESORAS'],
+      impresoras: [{ id: '1', nombre: 'Principal', papel: '80mm' }],
     })
   })
 

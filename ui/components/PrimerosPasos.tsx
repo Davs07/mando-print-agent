@@ -122,7 +122,9 @@ export default function PrimerosPasos({ alTerminar }: { alTerminar: () => void }
             <h1 ref={titulo} tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none">
               Elige tu impresora
             </h1>
-            <p className="mt-1 text-secundario">Tiene que estar encendida y conectada.</p>
+            <p className="mt-1 text-secundario">
+              Tiene que estar encendida y conectada. Si tienes otra, la agregas después en Configuración.
+            </p>
           </header>
           <CamposDeImpresora
             valores={valores}

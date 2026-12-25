@@ -38,6 +38,7 @@ export type BlockAlign = "left" | "center" | "right";
 
 export type BlockType =
   // Comunes a todos los documentos
+  | "logo"
   | "business_name"
   | "title"
   | "text"

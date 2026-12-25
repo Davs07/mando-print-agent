@@ -1,20 +1,12 @@
 import * as dotenv from 'dotenv'
+import { claveDeImpresora, DATOS_DE_IMPRESORA, PUESTOS_DE_IMPRESORA } from './claves-de-impresora'
 
 /** Lo único que la ventana puede escribir en el `.env`. */
-export const CLAVES_EDITABLES = [
+export const CLAVES_EDITABLES: readonly string[] = [
   'MANDO_AGENT_TOKEN',
   'MANDO_BACKEND_URL',
-  'PRINTER_TYPE',
-  'PRINTER_HOST',
-  'PRINTER_PORT',
-  'SERIAL_PATH',
-  'SERIAL_BAUD_RATE',
-  'PRINTER_NAME',
-  'PRINTER_FILE_PATH',
-  'PAPER_WIDTH',
-] as const
-
-export type ClaveEditable = (typeof CLAVES_EDITABLES)[number]
+  ...PUESTOS_DE_IMPRESORA.flatMap((id) => DATOS_DE_IMPRESORA.map((dato) => claveDeImpresora(id, dato))),
+]
 
 /**
  * Entre comillas cuando hace falta. Sin ellas `dotenv` corta el valor en el

@@ -13,7 +13,7 @@ SETUP=mando-print-agent-windows-x64-setup.exe
 fallos=0
 if [ "$1" != actualizacion ]; then
   echo '── La app empaquetada'
-  timeout 150 node tests/e2e/app.mjs "release/win-unpacked/Mando Print Agent.exe" || fallos=1
+  timeout 240 node tests/e2e/app.mjs "release/win-unpacked/Mando Print Agent.exe" || fallos=1
   wineserver -k
 fi
 if [ "$1" != app ]; then

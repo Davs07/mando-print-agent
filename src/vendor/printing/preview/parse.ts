@@ -65,6 +65,13 @@ export interface PreviewLine {
    * comando: un símbolo no se puede centrar rellenando con espacios.
    */
   qrAlineacion?: "left" | "center" | "right";
+  /**
+   * Esta línea es una imagen (`GS v 0`): los puntos tal como los recibe la
+   * impresora, un bit cada uno, con la fila completada a bytes. 1 = negro.
+   */
+  imagen?: { ancho: number; alto: number; puntos: Uint8Array };
+  /** Alineación de la imagen, de `ESC a`. */
+  imagenAlineacion?: "left" | "center" | "right";
 }
 
 /**
@@ -177,6 +184,29 @@ export function parseEscPos(bytes: Uint8Array): PreviewLine[] {
           }
         }
         i += 4 + largo;
+        continue;
+      }
+
+      if (c === GS && cmd === "v" && s[i + 2] === "0") {
+        // GS v 0 m xL xH yL yH <x·y bytes>: x en bytes, y en puntos.
+        const porFila = s.charCodeAt(i + 4) + 256 * s.charCodeAt(i + 5);
+        const alto = s.charCodeAt(i + 6) + 256 * s.charCodeAt(i + 7);
+        const ini = i + 8;
+        if (buf.trim()) empujar();
+        lineas.push({
+          sangria: 0,
+          texto: "",
+          escala: 1,
+          negrita: false,
+          alto: 1,
+          fuente: "A",
+          imagen: { ancho: porFila * 8, alto, puntos: bytes.slice(ini, ini + porFila * alto) },
+          imagenAlineacion: alineacion,
+        });
+        buf = "";
+        sangria = 0;
+        estiloLinea = null;
+        i = ini + porFila * alto - 1;
         continue;
       }
 

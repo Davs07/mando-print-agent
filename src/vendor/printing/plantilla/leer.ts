@@ -276,3 +276,16 @@ export function formatoConPlantilla(
   else delete base.templates;
   return base;
 }
+
+/**
+ * ¿Este documento imprime el logo? Quien imprime lo pregunta antes de bajar la
+ * imagen: la mayoría de los tickets no lo llevan.
+ */
+export function llevaLogo(
+  formato: string | PrintFormatConfig | null | undefined,
+  kind: DocumentKind,
+): boolean {
+  return Boolean(
+    plantillaDeFormato(formato, kind)?.blocks.some((b) => b.type === "logo" && b.visible),
+  );
+}

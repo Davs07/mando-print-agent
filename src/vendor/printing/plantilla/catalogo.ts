@@ -74,6 +74,26 @@ const TODO = { size: true, bold: true, align: true } as const;
  */
 export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
   // ── Encabezado ──
+  logo: {
+    type: "logo",
+    nombre: "Logo",
+    descripcion: "La foto de perfil del negocio, en blanco y negro. Si no hay, no sale.",
+    grupo: "Encabezado",
+    admite: { align: true },
+    opciones: [
+      {
+        key: "width",
+        label: "Tamaño del logo",
+        tipo: "select",
+        opciones: [
+          { value: "small", label: "Pequeño" },
+          { value: "medium", label: "Mediano" },
+          { value: "large", label: "Grande" },
+        ],
+        porDefecto: "medium",
+      },
+    ],
+  },
   business_name: {
     type: "business_name",
     nombre: "Nombre del negocio",
@@ -130,8 +150,8 @@ export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
           "El código completo lleva la fecha y un sufijo. El corto es solo el número del día.",
         tipo: "select",
         opciones: [
-          { value: "full", label: "Completo  #20261008-027-509528" },
-          { value: "short", label: "Corto  #027" },
+          { value: "full", label: "Completo  #20261008-0027-509528" },
+          { value: "short", label: "Corto  #0027" },
         ],
         porDefecto: "full",
       },
@@ -568,9 +588,10 @@ const DE_COBRO: BlockType[] = [
 
 export const BLOQUES_DE: Record<DocumentKind, readonly BlockType[]> = {
   comanda: DE_PEDIDO,
-  precuenta: [...DE_COBRO, "legal_notice"],
-  comprobante: [...DE_COBRO, "payments", "electronic_document"],
+  precuenta: ["logo", ...DE_COBRO, "legal_notice"],
+  comprobante: ["logo", ...DE_COBRO, "payments", "electronic_document"],
   electronico: [
+    "logo",
     "business_name",
     "address",
     "phone",
@@ -613,6 +634,12 @@ export const BLOQUES_DE: Record<DocumentKind, readonly BlockType[]> = {
 /** Un bloque del esqueleto: el tipo y lo que se aparta del bloque pelado. */
 type Semilla = { type: BlockType } & Partial<Omit<TemplateBlock, "id" | "type">>;
 
+/**
+ * El logo entra apagado: los negocios que ya imprimen no pidieron que su ticket
+ * cambie, y cada uno lo enciende en el editor.
+ */
+const LOGO_APAGADO: Semilla = { type: "logo", align: "center", visible: false };
+
 const sep = (style: string): Semilla => ({ type: "separator", options: { style } });
 
 /**
@@ -650,6 +677,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "items", size: "large", bold: true },
   ],
   precuenta: [
+    LOGO_APAGADO,
     { type: "business_name", size: "large", bold: true, align: "center" },
     { type: "title", text: "** PREVENTA **", bold: true, align: "center" },
     { type: "order_number", label: "Orden", align: "center" },
@@ -678,6 +706,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "text", text: "Gracias por su preferencia.", align: "center" },
   ],
   comprobante: [
+    LOGO_APAGADO,
     { type: "business_name", size: "large", bold: true, align: "center" },
     { type: "title", text: "TICKET DE VENTA", bold: true, align: "center", visible: false },
     { type: "order_number", label: "Orden", align: "center" },
@@ -709,6 +738,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
    * detalle, totales, monto en letras, pago, QR, hash, estado y leyendas.
    */
   electronico: [
+    LOGO_APAGADO,
     { type: "business_name", size: "large", bold: true, align: "center" },
     { type: "business_document", label: "R.U.C", align: "center" },
     { type: "address", align: "center" },

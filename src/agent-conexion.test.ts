@@ -26,6 +26,7 @@ const configDe = (puerto: number): PrintAgentConfig => ({
   heartbeatIntervalMs: 25_000,
   paperWidth: '80mm',
   logLevel: 'error',
+  impresoras: [],
 })
 
 beforeEach(async () => {
@@ -97,7 +98,7 @@ describe('conexión con Mando', () => {
     for (const campo of ['codificarMs', 'esperaMs', 'imprimirMs', 'totalMs']) {
       expect(resultados[0].tiempos[campo]).toBeGreaterThanOrEqual(0)
     }
-    expect(agente.cola.resumen()[0]).toMatchObject({
+    expect(agente.tickets()[0]).toMatchObject({
       referencia: 'Pedido 0128',
       detalle: 'Mesa 6',
       negocio: 'DON CEVICHON',

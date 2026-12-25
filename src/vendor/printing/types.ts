@@ -15,6 +15,8 @@
  * campos que el panel, y el ticket tiene que salir igual.
  */
 
+import type { ImagenDeLogo } from "./logo";
+
 /** Anchos de papel térmico habituales. */
 export type PaperWidth = "58mm" | "80mm";
 
@@ -81,4 +83,9 @@ export interface TicketBranding {
   receiptShowCustomerName?: boolean;
   receiptShowItemNotes?: boolean;
   receiptShowOrderNotes?: boolean;
+  /**
+   * El logo ya decodificado (`logoDesdeRgba`). Lo pone quien imprime si la
+   * plantilla lleva el bloque; sin él, el bloque no ocupa papel.
+   */
+  logo?: ImagenDeLogo | null;
 }

@@ -34,6 +34,9 @@ export interface DatosParaLaApi {
   orderId: string
   ticketType: string
   cashBoxId?: string
+  /** En cuál salió: el panel lo dice en el aviso («No salió la comanda en «Barra»»). */
+  printerId?: string
+  printerName?: string
 }
 
 export interface DatosDelTicket {
@@ -77,6 +80,11 @@ export interface OpcionesDeCola {
   imprimir: (bytes: Uint8Array) => Promise<void>
   /** Sin archivo la cola vive solo en memoria (tests). */
   archivo?: string
+  /**
+   * Colas de impresoras que ya no están en este equipo. Lo suyo pasa a esta: un
+   * ticket en la impresora equivocada se ve; uno que no sale, no.
+   */
+  heredaDe?: string[]
   /** Pasado este tiempo un ticket en espera ya no sale solo. */
   vencimientoMs?: number
   /** Espera antes de cada reintento; la última se repite. */
@@ -395,11 +403,32 @@ export class ColaDeImpresion extends EventEmitter {
 
   private cargar(): void {
     const { archivo } = this.opciones
-    if (!archivo || !fs.existsSync(archivo)) return
+    if (!archivo) return
+    const heredadas = (this.opciones.heredaDe ?? []).filter((a) => fs.existsSync(a))
+    if (heredadas.length === 0 && !fs.existsSync(archivo)) return
+
+    this.tickets = this.leer(archivo)
+    for (const heredada of heredadas) {
+      this.tickets.push(...this.leer(heredada).filter((t) => !this.conoce(t.id)))
+    }
+    if (heredadas.length > 0) this.tickets.sort((a, b) => a.recibido - b.recibido)
+
+    for (const t of this.tickets) {
+      if (t.estado !== 'imprimiendo') continue
+      this.cerrar(t, 'por_confirmar')
+      t.error = 'El equipo se apagó mientras se imprimía'
+    }
+    this.vencerLosViejos()
+    // La otra se borra solo cuando lo suyo ya está escrito aquí.
+    if (this.guardar()) for (const heredada of heredadas) fs.rmSync(heredada, { force: true })
+  }
+
+  private leer(archivo: string): Ticket[] {
+    if (!fs.existsSync(archivo)) return []
     try {
       const datos = JSON.parse(fs.readFileSync(archivo, 'utf8')) as { tickets?: unknown }
       if (!Array.isArray(datos.tickets)) throw new Error('sin lista de tickets')
-      this.tickets = (datos.tickets as Ticket[]).filter(
+      return (datos.tickets as Ticket[]).filter(
         (t) => t && typeof t.id === 'string' && typeof t.recibido === 'number',
       )
     } catch (err) {
@@ -411,15 +440,8 @@ export class ColaDeImpresion extends EventEmitter {
       } catch {
         // Da igual: el próximo guardado la reemplaza.
       }
-      return
+      return []
     }
-    for (const t of this.tickets) {
-      if (t.estado !== 'imprimiendo') continue
-      this.cerrar(t, 'por_confirmar')
-      t.error = 'El equipo se apagó mientras se imprimía'
-    }
-    this.vencerLosViejos()
-    this.guardar()
   }
 
   private purgar(): void {
@@ -436,18 +458,22 @@ export class ColaDeImpresion extends EventEmitter {
     })
   }
 
-  private guardar(): void {
+  /** ¿Quedó escrito en disco? */
+  private guardar(): boolean {
     this.purgar()
     const { archivo } = this.opciones
+    let escrito = false
     if (archivo) {
       try {
         escribirEntero(archivo, JSON.stringify({ version: 1, tickets: this.tickets }))
+        escrito = true
       } catch (err) {
         // Disco lleno o antivirus: se pierde la red de seguridad, no la impresión.
         this.log('error', `No se pudo guardar la cola: ${mensajeDe(err)}`)
       }
     }
     this.emit('cambio')
+    return escrito
   }
 
   private log(nivel: 'debug' | 'info' | 'warn' | 'error', mensaje: string): void {

@@ -72,14 +72,14 @@ export class NetworkPrinter implements Printer {
     return new Promise((resolve, reject) => {
       const donde = `${this.host}:${this.port}`
       const limite = setTimeout(
-        () => fallar(new Error(`Tiempo de espera agotado conectando a ${donde}`)),
+        () => fallar(Object.assign(new Error('sin respuesta'), { code: 'ETIMEDOUT' })),
         this.timeoutMs,
       )
       const fallar = (err: Error) => {
         clearTimeout(limite)
         socket.destroy()
         // Antes de conectar no pudo salir nada.
-        reject(new ErrorDeImpresion(err.message, true))
+        reject(new ErrorDeImpresion(explicarFalloDeRed(err, donde), true))
       }
       const socket = net.createConnection({ host: this.host, port: this.port }, () => {
         clearTimeout(limite)
@@ -98,7 +98,7 @@ export class NetworkPrinter implements Printer {
       // Colgó antes de recibir el ticket. Si es que no le gusta la pregunta, a la
       // tercera se le manda sin preguntar.
       if (conexion.rota || conexion.cerrada) {
-        throw new ErrorDeImpresion(conexion.rota?.message ?? `La impresora ${conexion.donde} cortó la conexión`, true)
+        throw new ErrorDeImpresion(conexion.porQueSeCorto ?? `La impresora ${conexion.donde} cortó la conexión`, true)
       }
       return
     }
@@ -118,7 +118,7 @@ export class NetworkPrinter implements Printer {
       if (termino) this.confirma = true
 
       const estado = await this.preguntar(conexion)
-      if (conexion.rota) throw new ErrorDeImpresion(conexion.rota.message, false)
+      if (conexion.porQueSeCorto) throw new ErrorDeImpresion(conexion.porQueSeCorto, false)
       const problema = estado && problemaDe(estado)
       if (problema) throw new ErrorDeImpresion(`${problema} a mitad del ticket`, false)
       // Colgó ella, sin error: recibió todo.
@@ -152,6 +152,23 @@ function problemaDe([general = 0, causa = 0, papel = 0]: number[]): string | nul
   return null
 }
 
+/**
+ * El error de red, en palabras: viaja al panel, donde lo lee quien está cobrando.
+ * El código va al final, para soporte y para `explicar.ts`.
+ */
+function explicarFalloDeRed(err: Error, donde: string): string {
+  const codigo = (err as NodeJS.ErrnoException).code
+  if (!codigo) return err.message
+  const causa: Record<string, string> = {
+    ECONNREFUSED: `La impresora ${donde} no aceptó la conexión. Revisa que esté encendida y que ese puerto sea el correcto.`,
+    EHOSTUNREACH: `No se encontró la impresora ${donde}. Revisa su IP y que esté en la misma red que este equipo.`,
+    ENETUNREACH: `No se encontró la impresora ${donde}. Revisa que este equipo esté en la misma red.`,
+    ETIMEDOUT: `La impresora ${donde} no respondió. Revisa que esté encendida y en la misma red.`,
+    ECONNRESET: `La conexión con la impresora ${donde} se cortó a medias. Revisa el papel.`,
+  }
+  return `${causa[codigo] ?? `No se pudo imprimir en ${donde}.`} (${codigo})`
+}
+
 /** Un socket con las respuestas guardadas hasta que alguien las lea. */
 class Conexion {
   rota: Error | null = null
@@ -159,6 +176,10 @@ class Conexion {
   private recibido: number[] = []
   private despertar: (() => void) | null = null
   private alEstancarse: () => void = () => undefined
+
+  get porQueSeCorto(): string | null {
+    return this.rota && explicarFalloDeRed(this.rota, this.donde)
+  }
 
   constructor(
     private readonly socket: net.Socket,
@@ -187,7 +208,7 @@ class Conexion {
       const terminar = (err?: Error | null) => {
         this.socket.setTimeout(0)
         this.despertar = null
-        if (err) reject(new ErrorDeImpresion(err.message, false))
+        if (err) reject(new ErrorDeImpresion(explicarFalloDeRed(err, this.donde), false))
         else resolve()
       }
       this.alEstancarse = () =>

@@ -1,8 +1,21 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Plus } from 'lucide-react'
 import type { EstadoDeLaApp, Valores } from '../../electron/ipc-types'
-import CamposDeImpresora, { faltaEnImpresora, VALORES_INICIALES } from './CamposDeImpresora'
+import {
+  claveDeImpresora,
+  nombreDeImpresora,
+  PUESTO_PRINCIPAL,
+  PUESTOS_DE_IMPRESORA,
+  puestosEnUso,
+} from '../../src/claves-de-impresora'
+import CamposDeImpresora, { faltaEnImpresora, VALORES_INICIALES, valoresDeOtraImpresora } from './CamposDeImpresora'
 import { Aviso, Boton, Campo, CLASES_DE_CAMPO, Interruptor, Seccion } from './piezas'
+
+/** Al volver a agregar una que se quitó, conserva lo que tenía escrito. */
+function conOtra(valores: Valores, id: string): Valores {
+  const yaEscrito = Object.entries(valores).filter(([, v]) => v !== '')
+  return { ...valoresDeOtraImpresora(id), ...Object.fromEntries(yaEscrito) }
+}
 
 export default function Configuracion({ estado, alSalir }: { estado: EstadoDeLaApp; alSalir: () => void }) {
   const [valores, setValores] = useState<Valores | null>(null)
@@ -24,10 +37,17 @@ export default function Configuracion({ estado, alSalir }: { estado: EstadoDeLaA
     setValores((antes) => ({ ...antes, [k]: v }))
   }
 
+  const puestos = puestosEnUso(valores)
+  const varias = puestos.length > 1
+  const libre = PUESTOS_DE_IMPRESORA.find((id) => !puestos.includes(id))
+  const nombreDe = (id: string) => nombreDeImpresora(id, valores[claveDeImpresora(id, 'LABEL')])
+
   async function guardar() {
     if (!hayCodigo && !codigo.trim()) return setError('Falta el código de vinculación.')
-    const falta = faltaEnImpresora(valores!)
-    if (falta) return setError(falta)
+    for (const id of puestos) {
+      const falta = faltaEnImpresora(valores!, id)
+      if (falta) return setError(varias ? `${nombreDe(id)}: ${falta}` : falta)
+    }
     setGuardando(true)
     const r = await window.api.guardarConfig({ ...valores!, MANDO_AGENT_TOKEN: codigo })
     setGuardando(false)
@@ -52,9 +72,48 @@ export default function Configuracion({ estado, alSalir }: { estado: EstadoDeLaA
             <h1 className="text-xl font-bold tracking-tight">Configuración</h1>
           </div>
 
-          <Seccion titulo="Impresora">
-            <CamposDeImpresora valores={valores} poner={poner} />
-          </Seccion>
+          {puestos.map((id) => (
+            <Seccion key={id} titulo={varias ? nombreDe(id) : 'Impresora'}>
+              {varias && (
+                <div className="mb-5 flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Campo etiqueta="Nombre">
+                      <input
+                        value={valores[claveDeImpresora(id, 'LABEL')] ?? ''}
+                        onChange={(e) => poner(claveDeImpresora(id, 'LABEL'), e.target.value)}
+                        placeholder={id === PUESTO_PRINCIPAL ? 'Caja' : 'Barra'}
+                        maxLength={40}
+                        className={CLASES_DE_CAMPO}
+                      />
+                    </Campo>
+                  </div>
+                  {id !== PUESTO_PRINCIPAL && (
+                    <Boton
+                      variante="discreto"
+                      className="min-h-10"
+                      aria-label={`Quitar ${nombreDe(id)}`}
+                      onClick={() => poner(claveDeImpresora(id, 'TYPE'), '')}
+                    >
+                      Quitar
+                    </Boton>
+                  )}
+                </div>
+              )}
+              <CamposDeImpresora id={id} valores={valores} poner={poner} />
+            </Seccion>
+          ))}
+
+          {varias && (
+            <p className="px-1 text-[13px] text-secundario">
+              Qué sale en cada una se elige en Mando: Configuración, Impresoras y tickets. Lo que no elijas ahí sale en{' '}
+              {nombreDe(PUESTO_PRINCIPAL)}.
+            </p>
+          )}
+          {libre && (
+            <Boton onClick={() => setValores((antes) => ({ ...antes, ...conOtra(antes ?? {}, libre) }))}>
+              <Plus size={16} aria-hidden /> Agregar otra impresora
+            </Boton>
+          )}
 
           <Seccion titulo="Vinculación con Mando">
             <Campo

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Cloud, Monitor, Printer, RotateCw } from 'lucide-react'
-import type { EstadoDeLaApp, TicketEnPantalla } from '../../electron/ipc-types'
+import type { EstadoDeLaApp, ImpresoraEnPantalla, TicketEnPantalla } from '../../electron/ipc-types'
 import { explicarFallo } from '../../src/explicar'
-import { ETIQUETA_DE_ESTADO, hora, nombreDelTicket, pideDecision, resumirEstado, type Tono } from '../estado'
+import { conexionDe, ETIQUETA_DE_ESTADO, hora, nombreDelTicket, pideDecision, resumirEstado, type Tono } from '../estado'
 import { Aviso, Boton, colorDe, EstadoPill } from './piezas'
 
 const DESCRIPCION_DE_CONEXION: Record<EstadoDeLaApp['conexion']['estado'], { texto: string; tono: Tono }> = {
@@ -13,8 +13,6 @@ const DESCRIPCION_DE_CONEXION: Record<EstadoDeLaApp['conexion']['estado'], { tex
   sin_configurar: { texto: 'Sin configurar', tono: 'neutro' },
   error: { texto: 'Sin conexión', tono: 'neutro' },
 }
-
-const TIPO: Record<string, string> = { windows: 'USB', network: 'Red', serial: 'Puerto COM', file: 'Archivo' }
 
 function Nodo({ icono: Icono, nombre, detalle, tono }: { icono: typeof Cloud; nombre: string; detalle: string; tono: Tono }) {
   return (
@@ -36,10 +34,51 @@ const Via = ({ bien }: { bien: boolean }) => (
   <div aria-hidden className={`mt-[21px] h-0.5 w-10 shrink-0 rounded-full ${bien ? 'bg-bien' : 'bg-linea-campo'}`} />
 )
 
-const subtitulo = (t: TicketEnPantalla) => [t.referencia, t.detalle].filter(Boolean).join(' · ')
+const ESTADO_DE_IMPRESORA: Record<ImpresoraEnPantalla['estado'], { texto: string; tono: Tono }> = {
+  lista: { texto: 'Lista', tono: 'bien' },
+  falla: { texto: 'Con problemas', tono: 'mal' },
+  desconocido: { texto: 'Sin probar', tono: 'neutro' },
+}
+
+/** Con varias, cada una por su nombre y con su prueba: así se ve si están cambiadas. */
+function FilaDeImpresora({ impresora: i }: { impresora: ImpresoraEnPantalla }) {
+  const [ocupado, setOcupado] = useState(false)
+  const estado = ESTADO_DE_IMPRESORA[i.estado]
+  return (
+    <li className="flex items-center gap-3 border-t border-linea py-2.5">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold" title={i.nombre}>
+          {i.nombre}
+        </p>
+        <p className="truncate text-[13px] text-secundario" title={i.destino}>
+          {[i.destino, conexionDe(i)].filter(Boolean).join(' · ')}
+        </p>
+      </div>
+      <EstadoPill tono={estado.tono}>{estado.texto}</EstadoPill>
+      <Boton
+        variante="discreto"
+        className="px-3!"
+        ocupado={ocupado}
+        aria-label={`Imprimir prueba en ${i.nombre}`}
+        onClick={() => {
+          setOcupado(true)
+          void window.api.imprimirPrueba(i.id).finally(() => setOcupado(false))
+        }}
+      >
+        {ocupado ? 'Un momento…' : 'Probar'}
+      </Boton>
+    </li>
+  )
+}
+
+/** En cuál salió solo se dice si hay más de una. */
+const subtitulo = (t: TicketEnPantalla, impresoras: ImpresoraEnPantalla[]) =>
+  [t.referencia, t.detalle, impresoras.length > 1 && impresoras.find((i) => i.id === t.impresoraId)?.nombre]
+    .filter(Boolean)
+    .join(' · ')
 
 /** Un ticket que necesita que alguien decida qué hacer con él. */
-function PorResolver({ ticket: t }: { ticket: TicketEnPantalla }) {
+function PorResolver({ ticket: t, impresoras }: { ticket: TicketEnPantalla; impresoras: ImpresoraEnPantalla[] }) {
   const nombre = nombreDelTicket(t)
   const que =
     t.estado === 'por_confirmar'
@@ -53,7 +92,7 @@ function PorResolver({ ticket: t }: { ticket: TicketEnPantalla }) {
         <p className="text-sm font-semibold">{que.titulo}</p>
         <p className="text-[13px] text-secundario">{que.texto}</p>
         <p className="mt-0.5 text-[13px]" title={t.error}>
-          {[nombre, subtitulo(t), hora(t.recibido)].filter(Boolean).join(' · ')}
+          {[nombre, subtitulo(t, impresoras), hora(t.recibido)].filter(Boolean).join(' · ')}
         </p>
       </div>
       <div className="flex gap-2">
@@ -74,7 +113,7 @@ function PorResolver({ ticket: t }: { ticket: TicketEnPantalla }) {
   )
 }
 
-function Fila({ ticket: t }: { ticket: TicketEnPantalla }) {
+function Fila({ ticket: t, impresoras }: { ticket: TicketEnPantalla; impresoras: ImpresoraEnPantalla[] }) {
   const estado = ETIQUETA_DE_ESTADO[t.estado]
   const [recien, setRecien] = useState(false)
   const nombre = nombreDelTicket(t)
@@ -86,8 +125,8 @@ function Fila({ ticket: t }: { ticket: TicketEnPantalla }) {
           {nombre}
           {t.reimpresionDe && <span className="font-normal text-secundario"> (reimpresión)</span>}
         </p>
-        <p className="truncate text-[13px] text-secundario" title={subtitulo(t)}>
-          {subtitulo(t) || 'Sin referencia'}
+        <p className="truncate text-[13px] text-secundario" title={subtitulo(t, impresoras)}>
+          {subtitulo(t, impresoras) || 'Sin referencia'}
         </p>
       </div>
       <EstadoPill tono={estado.tono}>{estado.texto}</EstadoPill>
@@ -123,7 +162,10 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
   const [instalando, setInstalando] = useState(false)
 
   const resumen = resumirEstado(estado)
-  const { impresora, conexion, actualizacion } = estado
+  const { impresoras, conexion, actualizacion } = estado
+  const varias = impresoras.length > 1
+  const conProblemas = impresoras.filter((i) => i.estado === 'falla').length
+  const todasListas = impresoras.every((i) => i.estado === 'lista')
   const porResolver = estado.tickets.filter(pideDecision)
   const lista = estado.tickets.filter((t) => !pideDecision(t) && t.estado !== 'descartado')
   const enLinea = DESCRIPCION_DE_CONEXION[conexion.estado]
@@ -138,7 +180,7 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
       await new Promise((r) => setTimeout(r, 600))
     } else {
       // Si falla, el motivo ya aparece arriba: es el mismo estado de la impresora.
-      setPruebaOk((await window.api.imprimirPrueba()).ok)
+      setPruebaOk((await window.api.imprimirPrueba(resumen.accion?.impresoraId)).ok)
     }
     setOcupado(false)
   }
@@ -163,18 +205,32 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
             <Nodo icono={Cloud} nombre="Mando" detalle={enLinea.texto} tono={enLinea.tono} />
             <Via bien={conexion.estado === 'conectado'} />
             <Nodo icono={Monitor} nombre="Esta PC" detalle="Funcionando" tono="bien" />
-            <Via bien={impresora.estado === 'lista'} />
+            <Via bien={todasListas} />
             <Nodo
               icono={Printer}
-              nombre={impresora.nombre || 'Impresora'}
+              nombre={varias ? `${impresoras.length} impresoras` : impresoras[0]!.destino || 'Impresora'}
               detalle={
-                impresora.estado === 'falla'
-                  ? 'Con problemas'
-                  : [TIPO[impresora.tipo], impresora.papel.replace('mm', ' mm')].filter(Boolean).join(' · ')
+                conProblemas > 0
+                  ? varias
+                    ? `${conProblemas} con problemas`
+                    : 'Con problemas'
+                  : varias
+                    ? todasListas
+                      ? 'Listas'
+                      : 'Conectadas a esta PC'
+                    : conexionDe(impresoras[0]!)
               }
-              tono={impresora.estado === 'falla' ? 'mal' : impresora.estado === 'lista' ? 'bien' : 'neutro'}
+              tono={conProblemas > 0 ? 'mal' : todasListas ? 'bien' : 'neutro'}
             />
           </div>
+
+          {varias && (
+            <ul className="mt-5">
+              {impresoras.map((i) => (
+                <FilaDeImpresora key={i.id} impresora={i} />
+              ))}
+            </ul>
+          )}
 
           {resumen.tecnico && (
             <details className="mt-5 text-[13px] text-secundario">
@@ -186,7 +242,7 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
 
         {pruebaOk && resumen.tono !== 'mal' && (
           <Aviso tono="bien" titulo="Prueba enviada">
-            Si el papel salió, todo está bien.
+            {varias ? 'Cada papel dice en qué impresora salió.' : 'Si el papel salió, todo está bien.'}
           </Aviso>
         )}
 
@@ -213,7 +269,7 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
             <h2 className="py-1 text-base font-bold tracking-tight">Necesitan que decidas ({porResolver.length})</h2>
             <ul>
               {porResolver.map((t) => (
-                <PorResolver key={t.id} ticket={t} />
+                <PorResolver key={t.id} ticket={t} impresoras={impresoras} />
               ))}
             </ul>
           </section>
@@ -231,7 +287,7 @@ export default function Principal({ estado, abrirConfig }: { estado: EstadoDeLaA
           ) : (
             <ul>
               {lista.map((t) => (
-                <Fila key={t.id} ticket={t} />
+                <Fila key={t.id} ticket={t} impresoras={impresoras} />
               ))}
             </ul>
           )}

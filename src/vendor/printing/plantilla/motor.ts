@@ -42,6 +42,7 @@ import {
   tipoDeComprobante,
   contenidoQrSunat,
 } from "../fiscal";
+import { tramaDelLogo, type TamanoDeLogo } from "../logo";
 import { parseEscPos } from "../preview/parse";
 import { columnasDe, type PaperWidth, type TicketBranding, type TicketItem, type TicketOrder } from "../types";
 import { DEFINICIONES, TAMANOS, esObligatorio } from "./catalogo";
@@ -332,7 +333,13 @@ class Papel {
   private abierta = false;
 
   constructor(readonly columnas: number) {
-    this.enc = new ReceiptPrinterEncoder({ language: "esc-pos", columns: columnas })
+    this.enc = new ReceiptPrinterEncoder({
+      language: "esc-pos",
+      columns: columnas,
+      // Una sola orden `GS v 0`: por columnas (`ESC *`) muchas térmicas baratas
+      // dejan rayas blancas entre franjas.
+      imageMode: "raster",
+    })
       .initialize()
       .codepage("cp858");
   }
@@ -416,6 +423,24 @@ class Papel {
     this.ids.push(this.actual, this.actual);
   }
 
+  /**
+   * El logo. Se comporta como el QR (ver arriba): `ESC a` para alinearlo, un
+   * salto propio al cerrar y otro antes si es lo primero del documento.
+   */
+  logo(logo: Parameters<typeof tramaDelLogo>[0], tamano: TamanoDeLogo, align: BlockAlign): void {
+    if (this.abierta) this.vacia();
+    const trama = tramaDelLogo(logo, tamano);
+    const antes = this.ids.length === 0;
+    this.abierta = true;
+    this.enc = this.enc
+      .align(align)
+      .image(trama, trama.width, trama.height, "threshold", 128)
+      .align("left");
+    this.abierta = false;
+    if (antes) this.ids.push(this.actual);
+    this.ids.push(this.actual, this.actual);
+  }
+
   /** Una línea en blanco. */
   vacia(n = 1): void {
     for (let i = 0; i < n; i++) {
@@ -440,6 +465,7 @@ const NORMAL: Estilo = { ancho: 1, alto: 1, fuente: "A", bold: false };
 
 /** Lo razonable por tipo cuando el bloque no dice nada. */
 const POR_TIPO: Partial<Record<BlockType, { bold?: boolean; align?: BlockAlign }>> = {
+  logo: { align: "center" },
   business_name: { bold: true, align: "center" },
   title: { bold: true, align: "center" },
   fiscal_title: { bold: true, align: "center" },
@@ -563,7 +589,7 @@ function importeDe(item: TicketItem): number {
   return num(item.unitPrice) * num(item.quantity);
 }
 
-/** `AAAAMMDD-NNN-XXXXXX` → `NNN`. Cualquier otra forma se deja completa. */
+/** `AAAAMMDD-0014-XXXXXX` → `0014`. Cualquier otra forma se deja completa. */
 function codigoCorto(codigo: string): string {
   const m = /^\d{8}-(\d+)-[A-Za-z0-9]+$/.exec(codigo);
   return m ? m[1]! : codigo;
@@ -685,6 +711,13 @@ function filaDeImporte(c: Ctx, b: TemplateBlock, valor: number): void {
   c.papel.linea(fila(txt(c, etiqueta), dinero(c, valor), ef), est);
 }
 
+/** El logo del negocio. Sin imagen no ocupa ni una línea. */
+function bloqueDeLogo(c: Ctx, b: TemplateBlock): void {
+  const { logo } = c.branding;
+  if (!logo) return;
+  c.papel.logo(logo, opcionDeBloque<TamanoDeLogo>(b, "width", c.kind), alineacionDe(b));
+}
+
 type DocElectronico = Extract<DatosDocumento, { kind: "comanda" | "precuenta" | "comprobante" }>["documento"];
 
 function bloqueDePedido(c: Ctx, b: TemplateBlock, order: TicketOrder, documento: DocElectronico): void {
@@ -700,6 +733,8 @@ function bloqueDePedido(c: Ctx, b: TemplateBlock, order: TicketOrder, documento:
   };
 
   switch (b.type) {
+    case "logo":
+      return bloqueDeLogo(c, b);
     case "business_name": {
       const nombre = dato(branding.businessName) ?? dato(c.opciones.storeName);
       if (nombre !== null) parrafo(c, b, nombre);
@@ -826,6 +861,8 @@ function bloqueElectronico(
   const moneda = f.moneda === "USD" ? "USD" : "PEN";
 
   switch (b.type) {
+    case "logo":
+      return bloqueDeLogo(c, b);
     case "date": {
       // La fecha del comprobante es la de emisión, no la del pedido.
       const p = partesDeFechaFiscal(f.fechaEmision) ?? partesDeFecha(order.createdAt);

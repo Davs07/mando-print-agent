@@ -25,6 +25,19 @@ export interface TicketEnPantalla {
   error?: string
   reimpresionDe?: string
   sePuedeReimprimir: boolean
+  impresoraId: string
+}
+
+export interface ImpresoraEnPantalla {
+  id: string
+  /** El que le puso el local: «Caja», «Barra». */
+  nombre: string
+  /** «POS-80C», «192.168.1.50», «COM3». Vacío si no hay. */
+  destino: string
+  tipo: string
+  papel: string
+  estado: 'desconocido' | 'lista' | 'falla'
+  error?: string
 }
 
 export type EstadoDeActualizacion =
@@ -36,14 +49,8 @@ export type EstadoDeActualizacion =
 export interface EstadoDeLaApp {
   version: string
   conexion: { estado: EstadoDeConexion; detalle?: string }
-  impresora: {
-    /** «POS-80C», «192.168.1.50», «COM3». Vacío si no hay. */
-    nombre: string
-    tipo: string
-    papel: string
-    estado: 'desconocido' | 'lista' | 'falla'
-    error?: string
-  }
+  /** Con la principal primero. Siempre hay al menos una. */
+  impresoras: ImpresoraEnPantalla[]
   tickets: TicketEnPantalla[]
   actualizacion: EstadoDeActualizacion
   iniciarConWindows: boolean
@@ -60,7 +67,8 @@ export interface ApiDelAgente {
   /** Guarda y reinicia el agente. Un código vacío conserva el que había. */
   guardarConfig(valores: Valores): Promise<Respuesta>
   listarImpresoras(): Promise<string[]>
-  imprimirPrueba(): Promise<Respuesta>
+  /** En una, o en todas si no se dice cuál. */
+  imprimirPrueba(id?: string): Promise<Respuesta>
   reintentar(): Promise<void>
   reimprimir(id: string): Promise<boolean>
   confirmar(id: string): Promise<boolean>

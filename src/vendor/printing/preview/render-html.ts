@@ -1,6 +1,7 @@
 import type { PaperWidth } from "../types";
 import { columnasDe } from "../types";
 import type { PreviewLine } from "./parse";
+import { bmpDePuntos } from "./bmp";
 import { modulosDeQr } from "../escpos/qr";
 
 /**
@@ -84,6 +85,13 @@ function renderQr(l: PreviewLine, i: number, options: RenderHtmlOptions): string
   return `<div class="mp-ln mp-qr" data-linea="${i}" style="text-align:${alinea}"><span class="mp-qr-caja" style="width:${lado}ch;height:${lado}ch">${interior}</span></div>`;
 }
 
+/** La línea de una imagen: del ancho que tendrá en papel (una columna A son 12 puntos). */
+function renderImagen(l: PreviewLine, i: number): string {
+  const img = l.imagen!;
+  const ancho = Math.round((img.ancho / 12) * 100) / 100;
+  return `<div class="mp-ln mp-img" data-linea="${i}" style="text-align:${l.imagenAlineacion ?? "left"}"><img alt="Logo" src="${bmpDePuntos(img)}" style="width:${ancho}ch"></div>`;
+}
+
 /** El cuerpo del ticket: solo las líneas, sin envoltorio ni estilos de página. */
 export function renderTicketLinesHtml(
   lineas: PreviewLine[],
@@ -94,6 +102,7 @@ export function renderTicketLinesHtml(
   return lineas
     .map((l, i) => {
       if (l.qr !== undefined) return renderQr(l, i, options);
+      if (l.imagen) return renderImagen(l, i);
 
       if (l.texto.trim().length === 0) {
         return `<div class="mp-sp" data-linea="${i}"></div>`;
@@ -153,6 +162,8 @@ export function ticketCss(options: RenderHtmlOptions = {}): string {
 .mp-qr-caja > svg, .mp-qr-caja > img, .mp-qr-caja > canvas {
   display: block; width: 100%; height: 100%; image-rendering: pixelated;
 }
+.mp-img { line-height: 0; }
+.mp-img > img { display: inline-block; vertical-align: top; height: auto; image-rendering: pixelated; }
 .mp-qr-vacio {
   display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
   box-sizing: border-box; border: 2px solid #000; font-weight: 700; line-height: 1;

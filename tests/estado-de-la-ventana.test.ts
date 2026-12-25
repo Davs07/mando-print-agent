@@ -1,14 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import type { EstadoDeLaApp, TicketEnPantalla } from '../electron/ipc-types'
+import type { EstadoDeLaApp, ImpresoraEnPantalla, TicketEnPantalla } from '../electron/ipc-types'
 import { nombreDelTicket, resumirEstado } from '../ui/estado'
 
-const enEspera = { estado: 'en_espera' } as TicketEnPantalla
+const enEspera = { estado: 'en_espera', impresoraId: '1' } as TicketEnPantalla
+const impresora = (cambios: Partial<ImpresoraEnPantalla> = {}): ImpresoraEnPantalla => ({
+  id: '1',
+  nombre: 'Principal',
+  destino: 'POS-80C',
+  tipo: 'windows',
+  papel: '80mm',
+  estado: 'lista',
+  ...cambios,
+})
+const rota = { estado: 'falla', error: 'connect ECONNREFUSED' } as const
 
 function app(cambios: Partial<EstadoDeLaApp> = {}): EstadoDeLaApp {
   return {
     version: '1.5.0',
     conexion: { estado: 'conectado' },
-    impresora: { nombre: 'POS-80C', tipo: 'windows', papel: '80mm', estado: 'lista' },
+    impresoras: [impresora()],
     tickets: [],
     actualizacion: { estado: 'ninguna' },
     iniciarConWindows: true,
@@ -16,10 +26,7 @@ function app(cambios: Partial<EstadoDeLaApp> = {}): EstadoDeLaApp {
   }
 }
 const conFalla = (tickets: TicketEnPantalla[]) =>
-  app({
-    tickets,
-    impresora: { nombre: 'X', tipo: 'network', papel: '80mm', estado: 'falla', error: 'connect ECONNREFUSED' },
-  })
+  app({ tickets, impresoras: [impresora({ tipo: 'network', ...rota })] })
 
 describe('lo primero que dice la ventana', () => {
   it('todo bien: ofrece la prueba', () => {
@@ -35,6 +42,21 @@ describe('lo primero que dice la ventana', () => {
 
   it('la impresora falla sin nada esperando: ofrece probarla, no «reintentar» nada', () => {
     expect(resumirEstado(conFalla([])).accion?.tipo).toBe('prueba')
+  })
+
+  it('con dos, dice cuál falla, cuenta solo lo suyo y aclara que la otra sigue', () => {
+    const caja = impresora({ nombre: 'Caja' })
+    const barra = impresora({ id: '2', nombre: 'Barra', ...rota })
+    const deLaBarra = { ...enEspera, impresoraId: '2' }
+    const r = resumirEstado(app({ impresoras: [caja, barra], tickets: [enEspera, deLaBarra] }))
+    expect(r.titulo).toBe('Barra: la impresora no responde en la red')
+    expect(r.detalle).toContain('1 ticket espera y saldrá solo. La otra sigue imprimiendo.')
+
+    const sinCola = resumirEstado(app({ impresoras: [caja, barra], tickets: [enEspera] }))
+    expect(sinCola.accion).toEqual({ tipo: 'prueba', texto: 'Imprimir prueba', impresoraId: '2' })
+    const lasDos = resumirEstado(app({ impresoras: [{ ...caja, ...rota }, barra] }))
+    expect(lasDos.titulo).toMatch(/^Caja/)
+    expect(lasDos.detalle).not.toContain('sigue')
   })
 
   it('nunca dice «lista» sin conexión con Mando', () => {

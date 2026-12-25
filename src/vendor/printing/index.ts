@@ -58,6 +58,15 @@ export {
   PUNTOS_POR_MM,
 } from "./escpos/qr";
 export {
+  logoDesdeRgba,
+  tramaDelLogo,
+  urlDelLogoParaTicket,
+  CAJA_DEL_LOGO,
+  type ImagenDeLogo,
+  type TamanoDeLogo,
+  type TramaDeLogo,
+} from "./logo";
+export {
   encodeCashCloseTicket,
   type CashCloseData,
   type CashCloseLine,

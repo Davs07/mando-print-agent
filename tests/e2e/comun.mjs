@@ -42,6 +42,7 @@ export async function mandoFalso() {
   const io = new Server(servidor)
   const resultados = []
   const versiones = []
+  const equipos = []
   io.of('/print-agent').on('connection', async (s) => {
     let validado = false
     s.on('agent:heartbeat', (_d, ack) => validado && ack?.({ success: true }))
@@ -49,6 +50,7 @@ export async function mandoFalso() {
     await dormir(30)
     if (s.handshake.auth.token !== TOKEN) return s.disconnect(true)
     versiones.push(s.handshake.auth.version)
+    equipos.push(s.handshake.auth.impresoras)
     validado = true
   })
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r))
@@ -56,6 +58,7 @@ export async function mandoFalso() {
     url: `http://127.0.0.1:${servidor.address().port}`,
     resultados,
     versiones,
+    equipos,
     mandar: (trabajo) => io.of('/print-agent').emit('print:job', trabajo),
     cerrar: () => io.close(),
   }
@@ -139,6 +142,10 @@ export function lanzar(exe, args) {
   const registrar = (d) => process.env.VER_LOG && process.stdout.write(d)
   app.stdout.on('data', registrar)
   app.stderr.on('data', registrar)
+  // De golpe, como un corte de luz. En Mac y Linux un cierre educado solo esconde
+  // la ventana y la app sigue viva en la bandeja.
+  const matar = app.kill.bind(app)
+  app.kill = () => matar('SIGKILL')
   return app
 }
 
@@ -197,9 +204,10 @@ export async function ventana(puerto, alFallar) {
         if (!b) throw new Error('No hay un botón «' + ${JSON.stringify(t)} + '»')
         b.click()
       })()`),
-    escribir: (selector, valor) =>
+    /** `cual`: con varias impresoras, el campo de cada una (0 es la principal). */
+    escribir: (selector, valor, cual = 0) =>
       js(`(() => {
-        const e = document.querySelector(${JSON.stringify(selector)})
+        const e = document.querySelectorAll(${JSON.stringify(selector)})[${cual}]
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${JSON.stringify(valor)})
         e.dispatchEvent(new Event('input', { bubbles: true }))
       })()`),

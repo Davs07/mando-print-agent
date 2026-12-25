@@ -39,6 +39,7 @@ const config: PrintAgentConfig = {
   heartbeatIntervalMs: 25_000,
   paperWidth: '80mm',
   logLevel: 'error',
+  impresoras: [],
 }
 
 const branding = {

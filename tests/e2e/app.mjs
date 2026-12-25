@@ -24,7 +24,9 @@ const mando = await mandoFalso()
 const PUERTO = 39100
 const DEPURACION = 39222
 const imp = impresoraFalsa(PUERTO)
+const barra = impresoraFalsa(PUERTO + 1)
 await imp.encender()
+await barra.encender()
 fs.writeFileSync(env, `MANDO_BACKEND_URL=${mando.url}\n`)
 
 let app
@@ -145,7 +147,69 @@ try {
   await v.clic('Guardar cambios')
   await ve('Lista para imprimir')
 
-  console.log('7. Ventana cerrada')
+  console.log('7. Dos impresoras')
+  await v.clic('Configuración')
+  await v.clic('Agregar otra impresora')
+  await dormir(200)
+  await v.escribir('input[placeholder="Caja"]', 'Caja')
+  await v.escribir('input[placeholder="Barra"]', 'Barra #2')
+  await v.clic('Guardar cambios')
+  await ve('Barra #2: Escribe la dirección IP', 'no deja guardar la segunda a medias')
+  await v.escribir('input[placeholder="192.168.1.100"]', '127.0.0.1', 1)
+  await v.escribir('input[inputmode=numeric]', String(PUERTO + 1), 1)
+  await foto('7-dos-configuracion')
+  await v.clic('Guardar cambios')
+  await ve('Listas para imprimir')
+  m.ok(
+    JSON.stringify(mando.equipos.at(-1)) ===
+      JSON.stringify([
+        { id: '1', nombre: 'Caja', papel: '80mm' },
+        { id: '2', nombre: 'Barra #2', papel: '80mm' },
+      ]),
+    'Mando se entera de las dos',
+  )
+  imp.papel = []
+  await v.clic('Probar todas')
+  await m.hasta(
+    () => imp.papel[0]?.includes('Impresora: Caja') && barra.papel[0]?.includes('Impresora: Barra #2'),
+    'la prueba sale en las dos y cada papel dice en cuál',
+  )
+  imp.papel = []
+  barra.papel = []
+  await barra.apagar()
+  mando.mandar(trabajo('platos', 'KITCHEN', '0131', { printerId: '1' }))
+  mando.mandar(trabajo('bebidas', 'KITCHEN', '0131', { printerId: '2' }))
+  await ve('Barra #2: la impresora no responde en la red')
+  await ve('1 ticket espera y saldrá solo. La otra sigue imprimiendo.')
+  await m.hasta(() => imp.papel.length === 1, 'la caja imprime aunque la barra esté apagada')
+  await foto('8-dos-falla')
+  await barra.encender()
+  await v.clic('Reintentar ahora')
+  await m.hasta(() => barra.papel.length === 1, 'al volver, sale lo que esperaba')
+  await m.hasta(
+    () => mando.resultados.some((r) => r.jobId === 'bebidas' && r.success && r.printerName === 'Barra #2'),
+    'Mando sabe en cuál salió',
+  )
+  await ve('Listas para imprimir')
+  await foto('9-dos-lista')
+
+  console.log('8. Logo en el recibo')
+  imp.papel = []
+  const bloques = [
+    { id: 'logo', type: 'logo', visible: true, align: 'center' },
+    { id: 'n', type: 'business_name', visible: true, align: 'center' },
+  ]
+  const conLogo = {
+    businessName: 'Negocio de prueba',
+    receiptFormatConfig: JSON.stringify({ templates: { comprobante: { version: 2, blocks: bloques } } }),
+    // La imagen de muestra de Cloudinary: hace falta internet.
+    businessLogoUrl: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+  }
+  mando.mandar(trabajo('recibo', 'RECEIPT', '0132', { branding: conLogo }))
+  await m.hasta(() => imp.papel.length === 1, 'sale el recibo')
+  m.ok(/\x1dv0[\s\S]*Negocio de prueba/.test(imp.papel[0] ?? ''), 'con el logo arriba del nombre')
+
+  console.log('9. Ventana cerrada')
   imp.papel = []
   await v.js('window.close()').catch(() => {})
   await dormir(1000)
@@ -158,7 +222,7 @@ try {
   app?.kill()
   fs.rmSync(env, { force: true })
   mando.cerrar()
-  await Promise.race([imp.apagar(), dormir(500)])
+  await Promise.race([Promise.all([imp.apagar(), barra.apagar()]), dormir(500)])
   console.log(m.fallos ? `\n${m.fallos} FALLOS` : '\nTODO BIEN')
   process.exit(m.fallos ? 1 : 0)
 }

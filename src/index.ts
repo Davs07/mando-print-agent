@@ -1,6 +1,6 @@
 import * as path from 'path'
 import { loadConfig } from './config'
-import { createPrinter } from './printer'
+import { crearImpresoras } from './printer'
 import { PrintAgent, VERSION_AGENTE } from './agent'
 
 const BANNER = `
@@ -27,23 +27,25 @@ async function main(): Promise<void> {
   }
 
   console.log(`[INFO ] Backend    : ${config.backendUrl}`)
-  console.log(`[INFO ] Impresora  : ${config.printerType}`)
-  if (config.printerType === 'network') {
-    console.log(`[INFO ] Dirección  : ${config.printerHost}:${config.printerPort}`)
-  } else if (config.printerType === 'serial') {
-    console.log(`[INFO ] Puerto     : ${config.serialPath} @ ${config.serialBaudRate} baud`)
-  } else if (config.printerType === 'file') {
-    console.log(`[INFO ] Archivo    : ${config.filePath}`)
+  for (const i of config.impresoras) {
+    const destino = {
+      network: `${i.printerHost}:${i.printerPort}`,
+      serial: `${i.serialPath} @ ${i.serialBaudRate} baud`,
+      windows: i.printerName,
+      file: i.filePath,
+    }[i.printerType]
+    console.log(`[INFO ] Impresora  : ${i.nombre} — ${i.printerType} ${destino} (${i.paperWidth})`)
   }
-  console.log(`[INFO ] Papel      : ${config.paperWidth}`)
   console.log(`[INFO ] Heartbeat  : cada ${config.heartbeatIntervalMs / 1000}s`)
   console.log('')
 
   // ─── Inicializar impresora ────────────────────────────────────────────────
-  let printer: Awaited<ReturnType<typeof createPrinter>>
+  let impresoras: Awaited<ReturnType<typeof crearImpresoras>>['impresoras']
   try {
-    printer = await createPrinter(config)
-    console.log('[INFO ] Impresora inicializada correctamente.')
+    const listas = await crearImpresoras(config.impresoras)
+    impresoras = listas.impresoras
+    for (const problema of listas.problemas) console.error(`[ERROR] ${problema}`)
+    console.log(`[INFO ] Impresoras listas: ${impresoras.length - listas.problemas.length} de ${impresoras.length}.`)
   } catch (err) {
     console.error(
       '[ERROR] No se pudo inicializar la impresora:',
@@ -53,7 +55,7 @@ async function main(): Promise<void> {
   }
 
   // ─── Conectar al backend ──────────────────────────────────────────────────
-  const agent = new PrintAgent(config, printer, {
+  const agent = new PrintAgent(config, impresoras, {
     archivoDeCola: path.join(process.cwd(), '.cola-impresion.json'),
   })
   agent.connect()
@@ -62,7 +64,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     console.log(`\n[INFO ] Señal ${signal} recibida — apagando...`)
     void agent.detener(5_000).finally(() => {
-      printer.close?.()
+      for (const { printer } of impresoras) printer.close?.()
       process.exit(0)
     })
   }

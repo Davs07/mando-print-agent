@@ -82,13 +82,16 @@ npm start
 |----------|-----------|-------------|-------------------|
 | `MANDO_AGENT_TOKEN` | ✅ | Token generado en el panel de Ajustes → Impresoras → Agente | — |
 | `MANDO_BACKEND_URL` | ✅ | URL del backend Mando (sin barra final) | — |
-| `PRINTER_TYPE` | | Tipo de transporte: `network`, `serial`, `file` | `network` |
+| `PRINTER_LABEL` | | Cómo se llama la impresora en el panel, ej. `Caja` | `Principal` |
+| `PRINTER_TYPE` | | Tipo de transporte: `network`, `serial`, `windows`, `file` | `network` |
 | `PRINTER_HOST` | Si `network` | IP de la impresora en red | — |
 | `PRINTER_PORT` | | Puerto TCP | `9100` |
+| `PRINTER_NAME` | Si `windows` | Nombre exacto de la impresora en Windows | — |
 | `SERIAL_PATH` | Si `serial` | Puerto serie, ej. `COM3` o `/dev/usb/lp0` | — |
 | `SERIAL_BAUD_RATE` | | Velocidad del puerto serie | `9600` |
 | `PRINTER_FILE_PATH` | Si `file` | Ruta del archivo de salida (pruebas) | — |
 | `PAPER_WIDTH` | | Ancho del papel: `58mm` o `80mm` | `80mm` |
+| `PRINTER2_*` … `PRINTER4_*` | | Más impresoras en el mismo equipo (ver abajo) | — |
 | `HEARTBEAT_INTERVAL_MS` | | Intervalo de latido con el servidor | `25000` |
 | `LOG_LEVEL` | | Verbosidad: `debug`, `info`, `warn`, `error` | `info` |
 
@@ -140,6 +143,32 @@ npx ts-node --transpile-only scripts/medir-impresion.ts "POS-80C"
 ```
 Sin nombre usa una impresora inexistente y mide solo el sobrecosto fijo, sin gastar papel.
 
+### Dos impresoras o más en el mismo equipo
+Hasta cuatro. La primera es la **principal** y usa las claves de siempre; las demás llevan
+su número (`PRINTER2_`, `PRINTER3_`, `PRINTER4_`) y se activan al poner su `TYPE`. Cada una
+puede ser de un tipo distinto, por ejemplo la de la caja por USB y la de la barra por red:
+```env
+PRINTER_LABEL=Caja
+PRINTER_TYPE=windows
+PRINTER_NAME=POS-80C
+PAPER_WIDTH=80mm
+
+PRINTER2_LABEL=Barra
+PRINTER2_TYPE=network
+PRINTER2_HOST=192.168.1.50
+PRINTER2_PORT=9100
+PRINTER2_PAPER_WIDTH=58mm
+```
+
+Aquí solo se dice **cómo se llega** a cada una. **Qué sale en cuál** se elige en el panel
+(Configuración → Impresoras y tickets, en la ficha del equipo), por categoría de la carta:
+lo que no está marcado sale en la principal, y en el panel se elige también cuál da la cuenta,
+el comprobante y el cierre de caja.
+
+Cada impresora tiene su propia cola en disco: si la de la barra está apagada, la de la caja sigue
+y los tickets de la barra esperan. Una mal configurada no tumba el agente: lo suyo espera hasta
+que se corrija. Si se quita una impresora, lo que esperaba en ella sale por la principal.
+
 ### Modo archivo (desarrollo/pruebas)
 ```env
 MANDO_AGENT_TOKEN=mpa_xxxxxxxxxxxx.yyyyyyyyyyyyyyyyyyy
@@ -147,6 +176,13 @@ MANDO_BACKEND_URL=http://localhost:3001
 PRINTER_TYPE=file
 PRINTER_FILE_PATH=./output.bin
 ```
+
+## Logo en los tickets
+
+Si el diseño del ticket lleva «Logo», el agente baja la imagen del negocio de la dirección que
+manda la API, la pasa a blanco y negro y la imprime arriba. La baja una sola vez y la guarda
+mientras la app está abierta. Sin internet, o si no es un PNG ni un JPG, el ticket sale igual,
+sin logo. Solo la app de escritorio sabe leer la imagen: por consola (`npm start`) no hay logo.
 
 ## Desarrollo
 
@@ -176,6 +212,15 @@ Sin GitHub Actions, lo mismo con Docker:
 docker build --target instalador --output release-docker .      # el instalador
 docker build --target prueba -t mando-print-agent-prueba .      # app empaquetada y actualizaciones
 docker run --rm --init --shm-size=1g mando-print-agent-prueba
+```
+
+En un Mac con Apple Silicon esa imagen no sirve: Rosetta no ejecuta programas de 32 bits y Wine se
+cae. El instalador se arma sin contenedor, y la app se prueba con el Electron del Mac:
+
+```bash
+npm run electron:build
+npx electron-builder --win --x64 -c electron-builder.config.ts --publish never -c.npmRebuild=false
+node tests/e2e/app.mjs
 ```
 
 En un Windows con **Control inteligente de aplicaciones**, `npm run dist` no funciona: bloquea

@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
-import type { PrintAgentConfig } from './config'
+import type { ConexionDeImpresora, ConfigDeImpresora } from './config'
 import { ErrorDeImpresion, mensajeDe } from './errores-impresion'
 import { NetworkPrinter } from './impresora-de-red'
 import {
@@ -340,7 +340,34 @@ export class WindowsPrinter implements Printer {
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
-export async function createPrinter(config: PrintAgentConfig): Promise<Printer> {
+
+/**
+ * Todas las del local. Una mal configurada no deja sin imprimir a las demás:
+ * queda en su sitio y sus tickets esperan en la cola diciendo qué le pasa, así
+ * que al corregirla salen. Si no sirve ninguna, lanza: el agente no tendría nada
+ * que hacer.
+ */
+export async function crearImpresoras(
+  configs: ConfigDeImpresora[],
+): Promise<{ impresoras: Array<ConfigDeImpresora & { printer: Printer }>; problemas: string[] }> {
+  const problemas: string[] = []
+  const impresoras = await Promise.all(
+    configs.map(async (config) => {
+      try {
+        return { ...config, printer: await createPrinter(config) }
+      } catch (err) {
+        const motivo = mensajeDe(err)
+        problemas.push(configs.length > 1 ? `${config.nombre}: ${motivo}` : motivo)
+        const fallar = () => Promise.reject(new ErrorDeImpresion(motivo, true))
+        return { ...config, printer: { print: fallar, comprobar: fallar } }
+      }
+    }),
+  )
+  if (problemas.length === configs.length) throw new Error(problemas.join(' · '))
+  return { impresoras, problemas }
+}
+
+export async function createPrinter(config: ConexionDeImpresora): Promise<Printer> {
   switch (config.printerType) {
     case 'network': {
       if (!config.printerHost) {

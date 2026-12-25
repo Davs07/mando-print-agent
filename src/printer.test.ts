@@ -92,6 +92,37 @@ describe('NetworkPrinter', () => {
     const printer = new NetworkPrinter('0.0.0.0', 9999)
     await expect(printer.print(new Uint8Array([0x48]))).rejects.toThrow('ECONNREFUSED')
   })
+
+  // Este texto lo lee la cajera en el panel, no un técnico.
+  it.each([
+    ['ECONNREFUSED', /:9100 no aceptó.*encendida.*puerto sea el correcto/],
+    ['EHOSTUNREACH', /misma red/],
+    ['ENETUNREACH', /misma red/],
+    ['ETIMEDOUT', /no respondió/],
+    ['ECONNRESET', /se cortó/],
+  ])('explica %s en palabras y conserva el código para soporte', async (codigo, texto) => {
+    let alFallar: ((e: Error) => void) | undefined
+    vi.mocked(net.createConnection).mockImplementation((() => {
+      setTimeout(() => alFallar?.(Object.assign(new Error(`connect ${codigo} 192.168.1.50:9100`), { code: codigo })), 0)
+      return {
+        write: vi.fn(),
+        end: vi.fn(),
+        setTimeout: vi.fn(),
+        destroy: vi.fn(),
+        on: vi.fn((evento: string, h: (e: Error) => void) => {
+          if (evento === 'error') alFallar = h
+        }),
+      }
+    }) as never)
+
+    const error: Error = await new NetworkPrinter('192.168.1.50', 9100).print(new Uint8Array([1])).then(
+      () => expect.unreachable('tenía que fallar'),
+      (e) => e,
+    )
+    expect(error.message).toMatch(texto)
+    expect(error.message).toContain('192.168.1.50')
+    expect(error.message).toContain(codigo)
+  })
 })
 
 describe('NetworkPrinter — ¿pudo haber salido el papel?', () => {
@@ -424,6 +455,7 @@ describe('createPrinter', () => {
     heartbeatIntervalMs: 25_000,
     paperWidth: '80mm',
     logLevel: 'info',
+    impresoras: [],
   }
 
   it('lanza error si network sin PRINTER_HOST', async () => {

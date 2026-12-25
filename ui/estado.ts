@@ -1,4 +1,4 @@
-import type { EstadoDeLaApp, TicketEnPantalla } from '../electron/ipc-types'
+import type { EstadoDeLaApp, ImpresoraEnPantalla, TicketEnPantalla } from '../electron/ipc-types'
 import { explicarFallo } from '../src/explicar'
 
 export type Tono = 'bien' | 'aviso' | 'mal' | 'neutro' | 'info'
@@ -8,7 +8,8 @@ export interface ResumenGeneral {
   tono: Tono
   titulo: string
   detalle: string
-  accion?: { tipo: Accion; texto: string }
+  /** Con `prueba`: en cuál. Sin ella, en todas. */
+  accion?: { tipo: Accion; texto: string; impresoraId?: string }
   /** El error original, para soporte. */
   tecnico?: string
 }
@@ -20,8 +21,7 @@ const contar = (n: number, uno: string, varios: string) => (n === 1 ? `1 ${uno}`
  * vez y en el orden en que hay que resolverlos.
  */
 export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
-  const esperando = e.tickets.filter((t) => t.estado === 'en_espera').length
-
+  const varias = e.impresoras.length > 1
   if (e.conexion.estado === 'error') {
     const { titulo, queHacer } = explicarFallo(e.conexion.detalle)
     return {
@@ -40,18 +40,26 @@ export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
       accion: { tipo: 'configurar', texto: 'Cambiar el código' },
     }
   }
-  if (e.impresora.estado === 'falla') {
-    const { titulo, queHacer } = explicarFallo(e.impresora.error)
+  const falla = e.impresoras.find((i) => i.estado === 'falla')
+  if (falla) {
+    const { titulo, queHacer } = explicarFallo(falla.error)
+    const esperando = e.tickets.filter((t) => t.estado === 'en_espera' && t.impresoraId === falla.id).length
+    const otrasBien = varias && e.impresoras.every((i) => i === falla || i.estado !== 'falla')
     return {
       tono: 'mal',
-      titulo,
-      detalle:
-        esperando > 0
-          ? `${queHacer} ${contar(esperando, 'ticket espera y saldrá solo', 'tickets esperan y saldrán solos')}.`
-          : queHacer,
+      titulo: varias ? `${falla.nombre}: ${titulo.charAt(0).toLowerCase()}${titulo.slice(1)}` : titulo,
+      detalle: [
+        queHacer,
+        esperando > 0 && `${contar(esperando, 'ticket espera y saldrá solo', 'tickets esperan y saldrán solos')}.`,
+        otrasBien && (e.impresoras.length === 2 ? 'La otra sigue imprimiendo.' : 'Las otras siguen imprimiendo.'),
+      ]
+        .filter(Boolean)
+        .join(' '),
       accion:
-        esperando > 0 ? { tipo: 'reintentar', texto: 'Reintentar ahora' } : { tipo: 'prueba', texto: 'Imprimir prueba' },
-      tecnico: e.impresora.error,
+        esperando > 0
+          ? { tipo: 'reintentar', texto: 'Reintentar ahora' }
+          : { tipo: 'prueba', texto: 'Imprimir prueba', impresoraId: falla.id },
+      tecnico: falla.error,
     }
   }
   if (e.conexion.estado === 'sin_conexion') {
@@ -67,9 +75,9 @@ export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
   }
   return {
     tono: 'bien',
-    titulo: 'Lista para imprimir',
+    titulo: varias ? 'Listas para imprimir' : 'Lista para imprimir',
     detalle: 'Los pedidos salen solos. Puedes cerrar esta ventana: seguimos junto al reloj de Windows.',
-    accion: { tipo: 'prueba', texto: 'Imprimir prueba' },
+    accion: { tipo: 'prueba', texto: varias ? 'Probar todas' : 'Imprimir prueba' },
   }
 }
 
@@ -102,6 +110,12 @@ export const ETIQUETA_DE_ESTADO: Record<TicketEnPantalla['estado'], { texto: str
 /** Los que necesitan que alguien decida. El resto se resuelve solo. */
 export const pideDecision = (t: TicketEnPantalla): boolean =>
   t.estado === 'por_confirmar' || t.estado === 'vencido' || t.estado === 'fallido'
+
+const TIPO: Record<string, string> = { windows: 'USB', network: 'Red', serial: 'Puerto COM', file: 'Archivo' }
+
+/** «USB · 80 mm» */
+export const conexionDe = (i: ImpresoraEnPantalla): string =>
+  [TIPO[i.tipo], i.papel.replace('mm', ' mm')].filter(Boolean).join(' · ')
 
 export function hora(ms: number): string {
   return new Date(ms).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false })

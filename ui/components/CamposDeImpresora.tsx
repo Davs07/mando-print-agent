@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { Valores } from '../../electron/ipc-types'
+import { claveDeImpresora, PUESTO_PRINCIPAL, type DatoDeImpresora } from '../../src/claves-de-impresora'
 import { Boton, Campo, CLASES_DE_CAMPO } from './piezas'
 
 export const VALORES_INICIALES: Valores = {
@@ -20,11 +21,21 @@ const CONEXIONES = [
   { valor: 'serial', titulo: 'Puerto COM', ayuda: 'Figura como COM1, COM3…' },
 ]
 
+/** Lo que trae una impresora recién agregada. */
+export const valoresDeOtraImpresora = (id: string): Valores => ({
+  [claveDeImpresora(id, 'TYPE')]: 'network',
+  [claveDeImpresora(id, 'PORT')]: '9100',
+  [claveDeImpresora(id, 'SERIAL_BAUD_RATE')]: '9600',
+  [claveDeImpresora(id, 'PAPER_WIDTH')]: '80mm',
+})
+
 /** Qué falta para poder imprimir, o `null` si está completo. */
-export function faltaEnImpresora(v: Valores): string | null {
-  if (v.PRINTER_TYPE === 'windows' && !v.PRINTER_NAME?.trim()) return 'Elige tu impresora.'
-  if (v.PRINTER_TYPE === 'network' && !v.PRINTER_HOST?.trim()) return 'Escribe la dirección IP de la impresora.'
-  if (v.PRINTER_TYPE === 'serial' && !v.SERIAL_PATH?.trim()) return 'Escribe el puerto, por ejemplo COM3.'
+export function faltaEnImpresora(v: Valores, id: string = PUESTO_PRINCIPAL): string | null {
+  const falta = (dato: DatoDeImpresora) => !v[claveDeImpresora(id, dato)]?.trim()
+  const tipo = v[claveDeImpresora(id, 'TYPE')]
+  if (tipo === 'windows' && falta('NAME')) return 'Elige tu impresora.'
+  if (tipo === 'network' && falta('HOST')) return 'Escribe la dirección IP de la impresora.'
+  if (tipo === 'serial' && falta('SERIAL_PATH')) return 'Escribe el puerto, por ejemplo COM3.'
   return null
 }
 
@@ -57,11 +68,15 @@ function Opcion({
 export default function CamposDeImpresora({
   valores,
   poner,
+  id = PUESTO_PRINCIPAL,
 }: {
   valores: Valores
   poner: (clave: string, valor: string) => void
+  id?: string
 }) {
-  const tipo = valores.PRINTER_TYPE
+  const valor = (dato: DatoDeImpresora) => valores[claveDeImpresora(id, dato)] ?? ''
+  const cambiar = (dato: DatoDeImpresora, v: string) => poner(claveDeImpresora(id, dato), v)
+  const tipo = valor('TYPE')
   const [impresoras, setImpresoras] = useState<string[] | null>(null)
 
   const buscar = useCallback(() => {
@@ -72,7 +87,7 @@ export default function CamposDeImpresora({
     if (tipo === 'windows') buscar()
   }, [tipo, buscar])
 
-  const guardada = valores.PRINTER_NAME ?? ''
+  const guardada = valor('NAME')
 
   return (
     <div className="space-y-5">
@@ -82,9 +97,9 @@ export default function CamposDeImpresora({
           {CONEXIONES.map((c) => (
             <Opcion
               key={c.valor}
-              grupo="conexion"
+              grupo={`conexion-${id}`}
               marcada={tipo === c.valor}
-              alElegir={() => poner('PRINTER_TYPE', c.valor)}
+              alElegir={() => cambiar('TYPE', c.valor)}
               titulo={c.titulo}
               ayuda={c.ayuda}
             />
@@ -98,7 +113,7 @@ export default function CamposDeImpresora({
             <Campo etiqueta="Impresora">
               <select
                 value={guardada}
-                onChange={(e) => poner('PRINTER_NAME', e.target.value)}
+                onChange={(e) => cambiar('NAME', e.target.value)}
                 className={CLASES_DE_CAMPO}
                 disabled={impresoras === null}
               >
@@ -133,8 +148,8 @@ export default function CamposDeImpresora({
         <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-2">
           <Campo etiqueta="Dirección IP" ayuda="Suele salir en el papel de autoprueba de la impresora.">
             <input
-              value={valores.PRINTER_HOST ?? ''}
-              onChange={(e) => poner('PRINTER_HOST', e.target.value.trim())}
+              value={valor('HOST')}
+              onChange={(e) => cambiar('HOST', e.target.value.trim())}
               placeholder="192.168.1.100"
               spellCheck={false}
               className={CLASES_DE_CAMPO}
@@ -143,8 +158,8 @@ export default function CamposDeImpresora({
           <Campo etiqueta="Puerto">
             <input
               inputMode="numeric"
-              value={valores.PRINTER_PORT ?? ''}
-              onChange={(e) => poner('PRINTER_PORT', e.target.value.replace(/\D/g, '').slice(0, 5))}
+              value={valor('PORT')}
+              onChange={(e) => cambiar('PORT', e.target.value.replace(/\D/g, '').slice(0, 5))}
               className={CLASES_DE_CAMPO}
             />
           </Campo>
@@ -155,8 +170,8 @@ export default function CamposDeImpresora({
         <div className="grid grid-cols-2 gap-2">
           <Campo etiqueta="Puerto" ayuda="Míralo en el Administrador de dispositivos.">
             <input
-              value={valores.SERIAL_PATH ?? ''}
-              onChange={(e) => poner('SERIAL_PATH', e.target.value.trim())}
+              value={valor('SERIAL_PATH')}
+              onChange={(e) => cambiar('SERIAL_PATH', e.target.value.trim())}
               placeholder="COM3"
               spellCheck={false}
               className={CLASES_DE_CAMPO}
@@ -165,8 +180,8 @@ export default function CamposDeImpresora({
           <Campo etiqueta="Velocidad" ayuda="Casi siempre 9600.">
             <input
               inputMode="numeric"
-              value={valores.SERIAL_BAUD_RATE ?? ''}
-              onChange={(e) => poner('SERIAL_BAUD_RATE', e.target.value.replace(/\D/g, '').slice(0, 7))}
+              value={valor('SERIAL_BAUD_RATE')}
+              onChange={(e) => cambiar('SERIAL_BAUD_RATE', e.target.value.replace(/\D/g, '').slice(0, 7))}
               className={CLASES_DE_CAMPO}
             />
           </Campo>
@@ -182,9 +197,9 @@ export default function CamposDeImpresora({
           ].map((p) => (
             <Opcion
               key={p.valor}
-              grupo="papel"
-              marcada={valores.PAPER_WIDTH === p.valor}
-              alElegir={() => poner('PAPER_WIDTH', p.valor)}
+              grupo={`papel-${id}`}
+              marcada={valor('PAPER_WIDTH') === p.valor}
+              alElegir={() => cambiar('PAPER_WIDTH', p.valor)}
               titulo={p.titulo}
               ayuda={p.ayuda}
             />

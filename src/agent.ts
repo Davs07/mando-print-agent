@@ -8,10 +8,13 @@ import {
   encodeTestTicket,
 } from './escpos'
 import { ColaDeImpresion } from './cola'
-import type { DatosDelTicket, DatosParaLaApi, TiemposDelTrabajo } from './cola'
+import type { DatosDelTicket, DatosParaLaApi, ResumenDeTicket, TiemposDelTrabajo } from './cola'
+import { PUESTO_PRINCIPAL, PUESTOS_DE_IMPRESORA } from './claves-de-impresora'
 import { mensajeDe } from './errores-impresion'
+import { Logos, type DecodificarImagen } from './logo'
+import { llevaLogo, type DocumentKind, type ImagenDeLogo } from './vendor/printing'
 import { numeroFiscal } from './vendor/printing/fiscal'
-import type { PrintAgentConfig, LogLevel } from './config'
+import type { PaperWidth, PrintAgentConfig, PrinterType, LogLevel } from './config'
 import type { Printer } from './printer'
 import pkg from '../package.json'
 
@@ -30,7 +33,31 @@ export const VERSION_AGENTE: string = pkg.version
  * comprobante, sin el aviso de que no es un comprobante de pago. Agregar una
  * capacidad aqui sin implementarla en `handlePrintJob` seria mentirle a la API.
  */
-export const CAPACIDADES_AGENTE = ['PREVENTA', 'CASH_CLOSE', 'ELECTRONICO'] as const
+export const CAPACIDADES_AGENTE = ['PREVENTA', 'CASH_CLOSE', 'ELECTRONICO', 'IMPRESORAS'] as const
+
+/** Una impresora lista para usar. */
+export interface ImpresoraDelAgente {
+  id: string
+  nombre: string
+  paperWidth: PaperWidth
+  printerType?: PrinterType
+  printer: Printer
+}
+
+/**
+ * Cada impresora es un recurso de a uno y tiene su propia cola en disco: si la de
+ * la barra está apagada, la de la cocina no se entera.
+ */
+interface ImpresoraConCola extends ImpresoraDelAgente {
+  /** Imprime en orden de llegada, guarda lo que falta y reintenta lo que seguro no salió. */
+  cola: ColaDeImpresion
+  /** Lo que se está dibujando. En fila: un ticket que espera su logo no pierde el turno. */
+  entrada: Promise<void>
+  fallando: boolean
+}
+
+/** Lo que ve la ventana de un ticket: también en qué impresora le toca. */
+export type TicketDelAgente = ResumenDeTicket & { impresoraId: string }
 
 // ─── Tipos espejados del backend ──────────────────────────────────────────────
 
@@ -47,6 +74,7 @@ interface PrintBranding {
   receiptShowOrderNotes: boolean
   receiptHeaderText: string
   receiptFooterText: string
+  receiptFormatConfig?: string
   kitchenShowLogo: boolean
   kitchenShowCustomerName: boolean
   kitchenShowTableName: boolean
@@ -75,6 +103,8 @@ interface PrintJobPayload {
   /** Solo con `CASH_CLOSE`, con la forma de `CashCloseData`. */
   cashClose?: Record<string, unknown>
   cashBoxId?: string
+  /** En cuál sale. Sin él, en la principal. */
+  printerId?: string
   /**
    * Solo con `ELECTRONIC`: los datos de la boleta o factura emitida, con la
    * forma de `DatosFiscales` (`order` trae el pedido, igual que en `RECEIPT`).
@@ -89,6 +119,8 @@ interface PrintJobResultPayload {
   orderId?: string
   ticketType?: string
   cashBoxId?: string
+  printerId?: string
+  printerName?: string
   success: boolean
   error?: string
   /** Dónde se fue el tiempo. La API lo escribe en su log para diagnosticar. */
@@ -96,8 +128,13 @@ interface PrintJobResultPayload {
 }
 
 export interface OpcionesDelAgente {
-  /** Dónde se guarda la cola. Sin él, un reinicio pierde lo que esperaba. */
+  /**
+   * Dónde se guarda la cola de la principal; las demás van al lado, con su número
+   * (`cola.json`, `cola-2.json`). Sin él, un reinicio pierde lo que esperaba.
+   */
   archivoDeCola?: string
+  /** Lee el PNG o JPG del logo. Sin él, los tickets salen sin logo. */
+  decodificarImagen?: DecodificarImagen
 }
 
 /** Cada cuánto se mira si la impresora sigue ahí cuando no hay nada que imprimir. */
@@ -113,47 +150,75 @@ export class PrintAgent extends EventEmitter {
   private socket: Socket | null = null
   private heartbeatTimer: NodeJS.Timeout | null = null
   private readonly logLevelIndex: number
-  /**
-   * La térmica es un recurso de a uno: la cola imprime en orden de llegada,
-   * guarda en disco lo que falta y reintenta lo que seguro no salió.
-   */
-  readonly cola: ColaDeImpresion
+  private readonly impresoras: ImpresoraConCola[]
+  private readonly logos: Logos
   private revision: NodeJS.Timeout | null = null
   private reconexion: NodeJS.Timeout | null = null
   private validacion: NodeJS.Timeout | null = null
   private rechazosSeguidos = 0
   private detenido = false
-  private impresoraFallando = false
 
   private static readonly LOG_LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error']
 
   constructor(
     private readonly config: PrintAgentConfig,
-    private readonly printer: Printer,
+    impresoras: Printer | ImpresoraDelAgente[],
     opciones: OpcionesDelAgente = {},
   ) {
     super()
     this.logLevelIndex = PrintAgent.LOG_LEVELS.indexOf(config.logLevel)
-    this.cola = new ColaDeImpresion({
-      archivo: opciones.archivoDeCola,
-      imprimir: (bytes) => this.printer.print(bytes),
+    this.logos = new Logos(opciones.decodificarImagen, (m) => this.log('warn', m))
+    const lista: ImpresoraDelAgente[] = Array.isArray(impresoras)
+      ? impresoras
+      : [
+          {
+            id: PUESTO_PRINCIPAL,
+            nombre: 'Principal',
+            paperWidth: config.paperWidth,
+            printerType: config.printerType,
+            printer: impresoras,
+          },
+        ]
+    if (lista.length === 0) throw new Error('El agente necesita al menos una impresora')
+
+    const archivoDe = (id: string) =>
+      id === PUESTO_PRINCIPAL ? opciones.archivoDeCola : opciones.archivoDeCola?.replace(/(\.json)?$/, `-${id}$1`)
+    const quitadas = PUESTOS_DE_IMPRESORA.filter((id) => !lista.some((i) => i.id === id))
+      .map(archivoDe)
+      .filter((a): a is string => Boolean(a))
+    this.impresoras = lista.map((i, posicion) => this.conCola(i, archivoDe(i.id), posicion === 0 ? quitadas : []))
+  }
+
+  private conCola(datos: ImpresoraDelAgente, archivo: string | undefined, heredaDe: string[]): ImpresoraConCola {
+    const cola = new ColaDeImpresion({
+      archivo,
+      heredaDe,
+      imprimir: (bytes) => datos.printer.print(bytes),
       log: (nivel, mensaje) => this.log(nivel, mensaje),
     })
-    this.cola.on('impresora', (e: { ok: boolean; error?: string }) => {
-      this.impresoraFallando = !e.ok
-      this.emit('impresora', e)
-    })
-    this.cola.on('cambio', () => this.emit('cola'))
-    this.cola.on('terminado', (ticket, tiempos) => this.informar(ticket, tiempos))
+    const impresora: ImpresoraConCola = { ...datos, cola, entrada: Promise.resolve(), fallando: false }
+    cola.on('impresora', (e: { ok: boolean; error?: string }) => this.anunciar(impresora, e))
+    cola.on('cambio', () => this.emit('cola'))
+    cola.on('terminado', (ticket, tiempos) => this.informar(ticket, tiempos))
+    return impresora
+  }
+
+  private anunciar(impresora: ImpresoraConCola, e: { ok: boolean; error?: string }): void {
+    impresora.fallando = !e.ok
+    this.emit('impresora', { id: impresora.id, ...e })
   }
 
   connect(): void {
-    this.cola.iniciar()
-    void this.revisarImpresora()
+    for (const impresora of this.impresoras) {
+      impresora.cola.iniciar()
+      void this.revisar(impresora)
+    }
     this.revision = setInterval(() => {
-      // Una impresora de red solo se consulta si venía fallando: muchas atienden
-      // una sola conexión a la vez y puede estar usándola otro equipo.
-      if (this.config.printerType !== 'network' || this.impresoraFallando) void this.revisarImpresora()
+      for (const impresora of this.impresoras) {
+        // Una impresora de red solo se consulta si venía fallando: muchas atienden
+        // una sola conexión a la vez y puede estar usándola otro equipo.
+        if (impresora.printerType !== 'network' || impresora.fallando) void this.revisar(impresora)
+      }
     }, REVISION_DE_IMPRESORA_MS)
 
     const url = this.config.backendUrl
@@ -179,6 +244,8 @@ export class PrintAgent extends EventEmitter {
         token: this.config.token,
         version: VERSION_AGENTE,
         capacidades: [...CAPACIDADES_AGENTE],
+        // El panel las enseña para decidir qué sale en cuál.
+        impresoras: this.impresoras.map(({ id, nombre, paperWidth }) => ({ id, nombre, papel: paperWidth })),
       },
       transports: ['websocket'],
       reconnection: true,
@@ -280,25 +347,63 @@ export class PrintAgent extends EventEmitter {
    */
   async detener(maximoMs?: number): Promise<void> {
     this.disconnect()
-    await this.cola.detener(maximoMs)
+    await Promise.all(
+      this.impresoras.map(async ({ cola, entrada }) => {
+        const parada = cola.detener(maximoMs)
+        // Uno que todavía espera su logo (3 s como mucho) alcanza a quedar escrito:
+        // después de esto, otro agente abre el mismo archivo.
+        await entrada
+        await parada
+      }),
+    )
   }
 
-  imprimirPrueba(): Promise<void> {
-    return this.cola.imprimirPrueba(encodeTestTicket(this.config.paperWidth))
+  // ─── Lo que pide la ventana ─────────────────────────────────────────────────
+
+  /** Los de todas las impresoras, del más nuevo al más viejo. */
+  tickets(): TicketDelAgente[] {
+    return this.impresoras
+      .flatMap(({ id, cola }) => cola.resumen().map((t) => ({ ...t, impresoraId: id })))
+      .sort((a, b) => b.recibido - a.recibido)
   }
 
-  private async revisarImpresora(): Promise<void> {
-    if (!this.printer.comprobar) return
+  enEspera(id?: string): number {
+    return this.impresoras.reduce((n, i) => n + (id === undefined || i.id === id ? i.cola.enEspera : 0), 0)
+  }
+
+  reintentarAhora(): void {
+    for (const { cola } of this.impresoras) cola.reintentarAhora()
+  }
+
+  /** Cada cola responde solo por lo suyo, así que basta con la que conoce el ticket. */
+  reimprimir = (id: string): boolean => this.impresoras.some(({ cola }) => cola.reimprimir(id))
+  confirmarQueSalio = (id: string): boolean => this.impresoras.some(({ cola }) => cola.confirmarQueSalio(id))
+  descartar = (id: string): boolean => this.impresoras.some(({ cola }) => cola.descartar(id))
+
+  /** En una, o en todas si no se dice cuál. El papel lleva su nombre: así se ve si están cambiadas. */
+  async imprimirPrueba(id?: string): Promise<void> {
+    const elegidas = this.impresoras.filter((i) => id === undefined || i.id === id)
+    if (elegidas.length === 0) throw new Error('Esa impresora ya no está en este equipo')
+    const nombrar = this.impresoras.length > 1
+    const pruebas = await Promise.allSettled(
+      elegidas.map((i) =>
+        i.cola.imprimirPrueba(encodeTestTicket(i.paperWidth, nombrar ? i.nombre : undefined)),
+      ),
+    )
+    const fallo = pruebas.find((p) => p.status === 'rejected')
+    if (fallo) throw fallo.reason
+  }
+
+  private async revisar(impresora: ImpresoraConCola): Promise<void> {
+    if (!impresora.printer.comprobar) return
     try {
-      await this.printer.comprobar()
+      await impresora.printer.comprobar()
       if (this.detenido) return
-      this.impresoraFallando = false
-      this.emit('impresora', { ok: true })
-      if (this.cola.enEspera > 0) this.cola.reintentarAhora()
+      this.anunciar(impresora, { ok: true })
+      if (impresora.cola.enEspera > 0) impresora.cola.reintentarAhora()
     } catch (err) {
       if (this.detenido) return
-      this.impresoraFallando = true
-      this.emit('impresora', { ok: false, error: mensajeDe(err) })
+      this.anunciar(impresora, { ok: false, error: mensajeDe(err) })
     }
   }
 
@@ -341,16 +446,21 @@ export class PrintAgent extends EventEmitter {
       this.log('error', 'Llegó un trabajo sin identificador: se ignora')
       return
     }
-    const { jobId, ticketType, paperWidth, order, branding, orderId, preventa, cashClose, cashBoxId, fiscal } = payload
+    const { jobId, ticketType, branding, orderId, preventa, cashBoxId, fiscal } = payload
     // Cada envío lleva un id propio, así que un id repetido es el mismo envío
     // llegando dos veces, nunca alguien que quiere otra copia.
-    if (this.cola.conoce(jobId)) {
+    if (this.impresoras.some(({ cola }) => cola.conoce(jobId))) {
       this.log('warn', `Job ${jobId} repetido: ya estaba en la cola`)
       return
     }
+    const impresora = this.impresoraPara(payload.printerId)
+    // Con varias, el papel es el de cada una: el que pide el panel es el de su
+    // equipo y no sabe cuál va a imprimir.
+    const paperWidth =
+      this.impresoras.length > 1 ? impresora.paperWidth : (payload.paperWidth ?? impresora.paperWidth)
     this.log(
       'info',
-      `Job recibido: ${jobId} | tipo: ${ticketType}${preventa ? ' (precuenta)' : ''} | papel: ${paperWidth}`,
+      `Job recibido: ${jobId} | tipo: ${ticketType}${preventa ? ' (precuenta)' : ''} | papel: ${paperWidth} | impresora: ${impresora.nombre}`,
     )
     this.emit('job', {
       jobId,
@@ -373,40 +483,73 @@ export class PrintAgent extends EventEmitter {
       ...(ticketType === 'ELECTRONIC' ? { tipoDoc: String(fiscal?.tipoDoc ?? '') } : {}),
       ...describirParaPersonas(payload),
       negocio: branding?.businessName || undefined,
-      api: { orderId, ticketType, ...(cashBoxId ? { cashBoxId } : {}) },
+      api: {
+        orderId,
+        ticketType,
+        ...(cashBoxId ? { cashBoxId } : {}),
+        printerId: impresora.id,
+        printerName: impresora.nombre,
+      },
     }
 
     const inicio = Date.now()
-    let bytes: Uint8Array
-    try {
-      const effectivePaperWidth = paperWidth ?? this.config.paperWidth
-      switch (ticketType) {
-        case 'RECEIPT':
-          bytes = encodeReceiptTicket(order, effectivePaperWidth, branding, { preventa })
-          break
-        case 'KITCHEN':
-          bytes = encodeKitchenTicket(order, effectivePaperWidth, branding)
-          break
-        case 'CASH_CLOSE':
-          if (!cashClose || typeof cashClose !== 'object') {
-            throw new Error('El cierre de caja llego sin datos (cashClose)')
-          }
-          bytes = encodeCashCloseTicket(cashClose, effectivePaperWidth, branding)
-          break
-        case 'ELECTRONIC':
-          bytes = encodeElectronicTicket(order, fiscal, effectivePaperWidth, branding)
-          break
-        default:
-          // Nunca caer en la comanda: imprimir en cocina un documento que el
-          // agente no entiende es peor que no imprimir, y la API ve el error.
-          throw new Error(`Tipo de ticket desconocido: ${String(ticketType)}`)
-      }
-    } catch (err) {
-      this.cola.agregarFallido(datos, mensajeDe(err))
-      return
-    }
+    const dibujo = this.dibujar(payload, paperWidth).then(
+      (bytes) => () => void impresora.cola.agregar(datos, bytes, Date.now() - inicio),
+      (err) => () => void impresora.cola.agregarFallido(datos, mensajeDe(err)),
+    )
+    const turno = impresora.entrada.then(async () => (await dibujo)())
+    // Uno que falle de forma inesperada no puede dejar fuera a los que vienen detrás.
+    impresora.entrada = turno.catch(() => undefined)
+    await turno
+  }
 
-    this.cola.agregar(datos, bytes, Date.now() - inicio)
+  /** Los bytes del ticket, con el logo si su diseño lo lleva. */
+  private async dibujar(payload: PrintJobPayload, paperWidth: PaperWidth): Promise<Uint8Array> {
+    const { ticketType, order, preventa, cashClose, fiscal } = payload
+    const branding = { ...payload.branding, logo: await this.logoPara(payload) }
+
+    switch (ticketType) {
+      case 'RECEIPT':
+        return encodeReceiptTicket(order, paperWidth, branding, { preventa })
+      case 'KITCHEN':
+        return encodeKitchenTicket(order, paperWidth, branding)
+      case 'CASH_CLOSE':
+        if (!cashClose || typeof cashClose !== 'object') {
+          throw new Error('El cierre de caja llego sin datos (cashClose)')
+        }
+        return encodeCashCloseTicket(cashClose, paperWidth, branding)
+      case 'ELECTRONIC':
+        return encodeElectronicTicket(order, fiscal, paperWidth, branding)
+      default:
+        // Nunca caer en la comanda: imprimir en cocina un documento que el
+        // agente no entiende es peor que no imprimir, y la API ve el error.
+        throw new Error(`Tipo de ticket desconocido: ${String(ticketType)}`)
+    }
+  }
+
+  /**
+   * La que pide el trabajo o, si ya no existe, la principal: el panel puede tener
+   * guardado un reparto con una impresora que se quitó de este equipo, y un
+   * pedido en la impresora equivocada se ve; uno que no sale, no.
+   */
+  private impresoraPara(id: string | undefined): ImpresoraConCola {
+    const pedida = this.impresoras.find((i) => i.id === id)
+    if (id && !pedida) this.log('warn', `La impresora ${id} no está en este equipo: sale por la principal`)
+    return pedida ?? this.impresoras[0]!
+  }
+
+  /** Solo los papeles del cliente llevan logo, y solo si el diseño lo pide. */
+  private async logoPara(payload: PrintJobPayload): Promise<ImagenDeLogo | null> {
+    const papel: DocumentKind | null =
+      payload.ticketType === 'ELECTRONIC'
+        ? 'electronico'
+        : payload.ticketType === 'RECEIPT'
+          ? payload.preventa
+            ? 'precuenta'
+            : 'comprobante'
+          : null
+    if (!papel || !llevaLogo(payload.branding?.receiptFormatConfig, papel)) return null
+    return this.logos.obtener(payload.branding.businessLogoUrl)
   }
 
   /**
@@ -426,7 +569,7 @@ export class PrintAgent extends EventEmitter {
     if (success) {
       this.log(
         'info',
-        `Job ${jobId} impreso correctamente${
+        `Job ${jobId} impreso correctamente${api?.printerName ? ` en ${api.printerName}` : ''}${
           tiempos ? ` (codificar ${tiempos.codificarMs} ms · espera ${tiempos.esperaMs} ms · imprimir ${tiempos.imprimirMs} ms)` : ''
         }`,
       )
