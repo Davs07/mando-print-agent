@@ -208,10 +208,13 @@ describe('cola: acciones de la persona', () => {
   })
 
   it('un comprobante reimpreso sale idéntico, y uno vencido sale sin marca porque nunca salió', async () => {
-    const { papel, imprimir } = impresora([apagada()])
-    const cola = crear({ imprimir, vencimientoMs: 40, esperasMs: [80] })
-    cola.agregar(ticket('v'), bytes('V'))
-    await vi.waitFor(() => expect(estados(cola)).toEqual({ v: 'vencido' }))
+    // Llega ya viejo en vez de esperar un vencimiento de milisegundos: con el disco
+    // ocupado, la copia también vencía y el test fallaba sin que hubiera un error.
+    const viejo = { ...ticket('v'), estado: 'en_espera', recibido: Date.now() - 31 * 60_000, intentos: 1, bytes: Buffer.from('V').toString('base64') }
+    fs.writeFileSync(archivo, JSON.stringify({ version: 1, tickets: [viejo] }))
+    const { papel, imprimir } = impresora()
+    const cola = crear({ imprimir })
+    expect(estados(cola)).toEqual({ v: 'vencido' })
     cola.reimprimir('v')
     await vi.waitFor(() => expect(papel).toEqual(['V']))
 
