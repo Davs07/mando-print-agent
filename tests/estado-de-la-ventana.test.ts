@@ -40,6 +40,12 @@ describe('lo primero que dice la ventana', () => {
     expect(resumirEstado(conFalla([enEspera])).detalle).toContain('1 ticket espera y saldrá solo')
   })
 
+  it('mientras reintenta sigue contándolo: el aviso no parpadea', () => {
+    const r = resumirEstado(conFalla([{ ...enEspera, estado: 'imprimiendo' }, enEspera]))
+    expect(r.detalle).toContain('2 tickets esperan')
+    expect(r.accion?.tipo).toBe('reintentar')
+  })
+
   it('la impresora falla sin nada esperando: ofrece probarla, no «reintentar» nada', () => {
     expect(resumirEstado(conFalla([])).accion?.tipo).toBe('prueba')
   })

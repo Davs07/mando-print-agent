@@ -43,7 +43,10 @@ export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
   const falla = e.impresoras.find((i) => i.estado === 'falla')
   if (falla) {
     const { titulo, queHacer } = explicarFallo(falla.error)
-    const esperando = e.tickets.filter((t) => t.estado === 'en_espera' && t.impresoraId === falla.id).length
+    // El que se está reintentando también cuenta: si no, el aviso y el botón parpadean.
+    const esperando = e.tickets.filter(
+      (t) => (t.estado === 'en_espera' || t.estado === 'imprimiendo') && t.impresoraId === falla.id,
+    ).length
     const otrasBien = varias && e.impresoras.every((i) => i === falla || i.estado !== 'falla')
     return {
       tono: 'mal',
