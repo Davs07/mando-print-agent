@@ -1,0 +1,98 @@
+name: CI
+
+# El instalador se arma y se prueba en un Windows limpio, no en la máquina de nadie.
+# Con una etiqueta `vX.Y.Z` y todo en verde, se publica ESE mismo instalador.
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: La etiqueta y package.json dicen la misma versión
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - run: npm run dist
+
+      - name: La app empaquetada, de recién instalada a imprimir
+        run: node tests/e2e/app.mjs "release/win-unpacked/Mando Print Agent.exe"
+        env:
+          CAPTURAS: capturas
+
+      # Una versión «siguiente» solo para comprobar que esta se sabe actualizar.
+      - name: Armar una versión siguiente de mentira
+        run: npx electron-builder -c electron-builder.config.ts --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=release-siguiente
+
+      - name: Bajar la versión publicada hoy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --pattern '*windows-x64-setup.exe' --dir publicada
+
+      - name: Actualizar desde la publicada, y de esta a la siguiente
+        run: node tests/e2e/actualizacion.mjs publicada/mando-print-agent-windows-x64-setup.exe release/mando-print-agent-windows-x64-setup.exe release-siguiente
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: instalador
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            capturas/
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [pruebas, instalador]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Las notas salen del mensaje de la etiqueta.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notas.md
+          gh release create "$GITHUB_REF_NAME" release/*.exe release/*.blockmap release/latest.yml \
+            --title "$GITHUB_REF_NAME" --notes-file notas.md --verify-tag

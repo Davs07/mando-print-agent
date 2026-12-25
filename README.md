@@ -15,6 +15,31 @@ El agente:
 4. Codifica el ticket en ESC/POS y lo envía a la impresora configurada
 5. Responde con `print:result` indicando éxito o error
 
+## Qué pasa cuando la impresora falla
+
+La API manda cada ticket **una sola vez** y no se entera si falló, así que de no perderlo ni
+duplicarlo se encarga la cola del agente (`src/cola.ts`), que se guarda en disco:
+
+| Situación | Qué hace |
+|---|---|
+| Apagada, sin red, cable suelto: **seguro que no salió** | Espera y reintenta solo, en orden |
+| Se cortó con el ticket en camino, o la PC se apagó imprimiendo: **quizá salió** | No reintenta. La ventana pregunta si salió |
+| Más de 30 minutos en espera | Ya no sale solo; se puede imprimir a mano |
+| Llega dos veces el mismo envío | Se imprime una vez |
+
+Al reiniciar la PC, lo que esperaba se retoma. Una comanda reimpresa sale marcada
+`** REIMPRESION **` para que cocina no la prepare dos veces. El historial lleva datos de
+clientes: se borra a las 24 horas.
+
+**Lo que no detecta:** una impresora sin papel que acepta los datos igual. En red y por
+puerto COM el agente sabe que los recibió, no que el papel salió.
+
+## Actualizaciones
+
+Desde la 1.5.0 la app se actualiza sola desde GitHub Releases. Se instala con una hora sin
+tickets y la ventana cerrada, al salir de la app, o con «Actualizar ahora». Las versiones
+anteriores no se actualizan solas: hay que instalar la 1.5.0 encima, una vez.
+
 ## Instalación
 
 ### Opción recomendada: app de escritorio
@@ -126,9 +151,22 @@ PRINTER_FILE_PATH=./output.bin
 npm run dev      # ts-node-dev con recarga automática
 npm test         # Tests unitarios con Vitest
 npm run lint     # Verificación de tipos TypeScript
+npm run electron:build && node tests/e2e/app.mjs   # La app real, con Mando e impresora de mentira
 npm run build    # Compilar a dist/
 npm run dist     # Generar instaladores Electron en release/
 ```
+
+### Publicar una versión
+
+```bash
+npm version X.Y.Z --no-git-tag-version   # commit «chore(release): X.Y.Z» y a main
+git tag -a vX.Y.Z -F notas.md            # el mensaje son las notas del release
+git push origin vX.Y.Z
+```
+
+GitHub Actions arma el instalador, prueba la app empaquetada, la actualización desde la versión
+publicada y la actualización automática; solo entonces publica. En un Windows con **Control
+inteligente de aplicaciones** no se puede armar en local: bloquea los `.exe` sin firma.
 
 ## Generación de token
 
@@ -146,5 +184,11 @@ src/
   printer.ts   Transports: NetworkPrinter, SerialPrinter, WindowsPrinter, FilePrinter
   windows-host.ts  PowerShell residente de WindowsPrinter (protocolo por stdin)
   agent.ts     Cliente WebSocket + gestión de trabajos de impresión
+  cola.ts      Cola en disco: orden, reintentos, vencimiento y reimpresión
+  errores-impresion.ts  ¿Pudo salir el papel? De eso depende reintentar o preguntar
+  explicar.ts  Del error técnico a qué pasó y qué hacer
+  config-archivo.ts     Escribe el `.env` sin romper comentarios ni nombres con `#`
   index.ts     Punto de entrada, banner, arranque y apagado limpio
+electron/      Proceso principal, bandeja, actualizador y puente con la ventana
+ui/            La ventana (React), con los tokens de Mando Business
 ```
