@@ -156,7 +156,7 @@ export function plantillaDesdeFormato(
           align: "center",
         });
         poner("title", {
-          text: preventa ? "** PREVENTA **" : "TICKET DE VENTA",
+          text: preventa ? "** PRECUENTA **" : "TICKET DE VENTA",
           bold: true,
           align: "center",
           visible: preventa,
@@ -225,7 +225,7 @@ export function plantillaDesdeFormato(
         if (!preventa) poner("payments", { align: "right" });
         if (preventa) {
           poner("legal_notice", {
-            text: "PREVENTA\nNo es comprobante de pago",
+            text: "PRECUENTA\nNo es comprobante de pago",
             bold: true,
             align: "center",
           });

@@ -162,6 +162,9 @@ describe('el agente imprime los documentos nuevos', () => {
 
       expect(r.success).toBe(true)
       expect(texto(impresos[0]).toLowerCase()).toContain('no es comprobante de pago')
+      // El título que lee el cliente; `preventa` es solo el nombre del campo.
+      expect(texto(impresos[0])).toContain('PRECUENTA')
+      expect(texto(impresos[0])).not.toContain('PREVENTA')
     })
 
     it('sin preventa sale el comprobante de siempre, sin el aviso', async () => {

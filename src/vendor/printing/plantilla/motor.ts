@@ -746,7 +746,7 @@ function bloqueDePedido(c: Ctx, b: TemplateBlock, order: TicketOrder, documento:
       return;
     case "legal_notice": {
       // Obligatorio: si alguien le vació el texto, sale el de fábrica.
-      const texto = b.text && b.text.trim() ? b.text : "PREVENTA\nNo es comprobante de pago";
+      const texto = b.text && b.text.trim() ? b.text : "PRECUENTA\nNo es comprobante de pago";
       parrafo(c, b, texto);
       return;
     }

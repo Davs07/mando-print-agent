@@ -679,7 +679,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
   precuenta: [
     LOGO_APAGADO,
     { type: "business_name", size: "large", bold: true, align: "center" },
-    { type: "title", text: "** PREVENTA **", bold: true, align: "center" },
+    { type: "title", text: "** PRECUENTA **", bold: true, align: "center" },
     { type: "order_number", label: "Orden", align: "center" },
     { type: "date", label: "Fecha", align: "center" },
     { type: "address", align: "center" },
@@ -699,7 +699,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "total", label: "TOTAL", bold: true, align: "right" },
     {
       type: "legal_notice",
-      text: "PREVENTA\nNo es comprobante de pago",
+      text: "PRECUENTA\nNo es comprobante de pago",
       bold: true,
       align: "center",
     },

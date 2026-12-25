@@ -123,7 +123,7 @@ export function encodeReceiptTicket(
         .bold(eb());
 
       if (options.preventa) {
-        e = e.bold(true).text(uc("** PREVENTA **")).newline().bold(eb());
+        e = e.bold(true).text(uc("** PRECUENTA **")).newline().bold(eb());
       }
 
       if (branding.receiptHeaderText) {
@@ -314,7 +314,7 @@ export function encodeReceiptTicket(
       if (options.preventa) {
         e = e
           .bold(true)
-          .text(uc("PREVENTA"))
+          .text(uc("PRECUENTA"))
           .newline()
           .text(uc("No es comprobante de pago"))
           .newline()
