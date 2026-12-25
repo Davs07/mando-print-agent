@@ -18,7 +18,7 @@ import {
 } from "../types";
 import { plantillaDeFormato } from "../plantilla/leer";
 import { encodeDocumento } from "../plantilla/motor";
-import { escapeText, wrapText } from "./helpers";
+import { escapeText, wrapNote, wrapText } from "./helpers";
 
 /** Secciones del comprobante, en su orden por defecto. */
 const RECEIPT_SECTIONS = DEFAULT_RECEIPT_FORMAT.sectionOrder as PrintSectionKey[];
@@ -179,6 +179,10 @@ export function encodeReceiptTicket(
         e = e.text(uc(`Cliente: ${escapeText(order.customerName)}`)).newline();
       }
 
+      if (order.deliveryAddress) {
+        e = e.text(uc(escapeText(`Dirección: ${order.deliveryAddress}`))).newline();
+      }
+
       const doc = options.document;
       if (doc?.documentNumber) {
         e = e
@@ -250,10 +254,16 @@ export function encodeReceiptTicket(
         e = e.width(1).height(1).bold(eb());
 
         if (branding.receiptShowItemNotes && item.notes) {
-          const limite = columns - 4;
-          let n = escapeText(item.notes);
-          if (n.length > limite) n = n.substring(0, limite - 1);
-          e = e.text(`    ${n}`).newline();
+          // Se PARTE en líneas, no se recorta: en 58mm solo entran 28 caracteres
+          // y una nota de mozo («sin ají, con mayonesa, sin cebolla») los pasa.
+          // La sangría de 4 la descarta el encoder, así que cada línea sale pegada
+          // al borde; por eso el ancho sigue siendo `columns - 4`. Se parte primero
+          // por los saltos de línea de la nota (`wrapNote`): `wrapText` solo
+          // conoce el espacio y dejaba palabras sueltas.
+          const lineas = wrapNote(escapeText(item.notes), Math.max(1, columns - 4));
+          for (const linea of lineas) {
+            e = e.text(`    ${linea}`).newline();
+          }
         }
       }
       return e;
@@ -288,9 +298,18 @@ export function encodeReceiptTicket(
         .newline()
         .width(1)
         .height(1)
-        .bold(eb())
-        .newline()
-        .align("center");
+        .bold(eb());
+
+      // Pagado con varios métodos: cuánto fue con cada uno. En la precuenta no,
+      // que es la cuenta por pagar.
+      if (!options.preventa) {
+        for (const p of order.payments ?? []) {
+          e = e
+            .text(uc(`${escapeText(p.label)}: ${simbolo} ${Number(p.amount ?? 0).toFixed(2)}`))
+            .newline();
+        }
+      }
+      e = e.newline().align("center");
 
       if (options.preventa) {
         e = e

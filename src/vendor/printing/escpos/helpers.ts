@@ -37,6 +37,26 @@ export function wrapText(text: string, maxWidth: number): string[] {
   return lines;
 }
 
+/**
+ * Parte la NOTA de un plato en líneas de `maxWidth` caracteres: primero por sus
+ * saltos de línea y después cada trozo con {@link wrapText}.
+ *
+ * `wrapText` solo conoce el espacio: un salto de línea dentro de la nota se le
+ * queda pegado a la palabra («aji\ncon» cuenta como una), así que la línea se
+ * partía a destiempo y a veces dejaba una palabra sola. Partir antes por los
+ * saltos de línea respeta lo que escribió el mozo. Las líneas en blanco no se
+ * imprimen (no llevan texto y gastan papel) y cada trozo se recorta: el encoder
+ * descarta los espacios iniciales de todos modos.
+ */
+export function wrapNote(note: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  for (const piece of note.split(/\r\n|\r|\n/)) {
+    const trimmed = piece.trim();
+    if (trimmed) lines.push(...wrapText(trimmed, maxWidth));
+  }
+  return lines;
+}
+
 export interface KitchenGroup {
   round: number;
   station: string;

@@ -47,6 +47,8 @@ export interface TicketOrder {
   /** Nombre de mesa ya limpio, sin el prefijo «Mesa». */
   tableName?: string | null;
   customerName?: string | null;
+  /** A dónde se lleva un pedido a domicilio. Vacío en los demás servicios. */
+  deliveryAddress?: string | null;
   attendantName?: string | null;
   notes?: string | null;
   items: TicketItem[];
@@ -56,6 +58,11 @@ export interface TicketOrder {
   tax?: number | string | null;
   discount?: number | string | null;
   total?: number | string | null;
+  /**
+   * Con qué se pagó, cuando fue con MÁS DE UN método («Yape 68, Tarjeta 14»).
+   * Con uno solo no se manda: el total ya lo dice todo. La etiqueta llega legible.
+   */
+  payments?: { label: string; amount: number | string }[] | null;
 }
 
 /** Lo que el negocio configuró sobre qué se enseña y con qué textos. */

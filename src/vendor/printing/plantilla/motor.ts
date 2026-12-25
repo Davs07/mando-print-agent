@@ -450,6 +450,7 @@ const POR_TIPO: Partial<Record<BlockType, { bold?: boolean; align?: BlockAlign }
   legal_notice: { bold: true, align: "center" },
   electronic_document: { align: "center" },
   total: { bold: true, align: "right" },
+  payments: { align: "right" },
   result: { bold: true, align: "center" },
   signature: {},
 };
@@ -754,6 +755,8 @@ function bloqueDePedido(c: Ctx, b: TemplateBlock, order: TicketOrder, documento:
     }
     case "customer":
       return simple(order.customerName);
+    case "delivery_address":
+      return simple(order.deliveryAddress);
     case "attendant":
       return simple(order.attendantName);
     case "order_notes":
@@ -781,6 +784,12 @@ function bloqueDePedido(c: Ctx, b: TemplateBlock, order: TicketOrder, documento:
       const etiqueta = b.label === undefined ? "TOTAL" : b.label.trim();
       const monto = dinero(c, valor);
       parrafo(c, b, etiqueta ? `${etiqueta}: ${monto}` : monto);
+      return;
+    }
+    case "payments": {
+      for (const p of order.payments ?? []) {
+        parrafo(c, b, `${limpiar(p.label) || "Otro"}: ${dinero(c, num(p.amount))}`);
+      }
       return;
     }
     case "electronic_document": {

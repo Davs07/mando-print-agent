@@ -87,9 +87,12 @@ const cierre = {
   difference: -5,
 }
 
+// La API pone un `randomUUID` por envío; el agente descarta los repetidos.
+let envios = 0
+
 function trabajo(extra: Record<string, unknown>) {
   return {
-    jobId: 'job-1',
+    jobId: `job-${++envios}`,
     businessId: 'biz-1',
     agentId: 'agent-1',
     orderId: 'o1',
@@ -125,6 +128,31 @@ describe('el agente imprime los documentos nuevos', () => {
     printer = { print: vi.fn(async (b: Uint8Array) => void impresos.push(b)) } as unknown as Printer
     for (const k of Object.keys(manejadores)) delete manejadores[k]
     new PrintAgent(config, printer).connect()
+  })
+
+  describe('datos que el papel del panel ya llevaba y el del agente no', () => {
+    it('la comanda de un delivery dice a donde va', async () => {
+      await despachar(trabajo({
+        ticketType: 'KITCHEN',
+        order: { ...pedido, serviceType: 'DOMICILIO', table: null, deliveryAddress: 'Jr. Amazonas 450' },
+      }))
+      expect(texto(impresos[0]).toUpperCase()).toContain('JR. AMAZONAS 450')
+    })
+
+    it('una cuenta pagada con dos metodos los dice con su importe; con uno solo, no', async () => {
+      const pagos = [
+        { paymentMethod: 'CARD', amount: '6.00' },
+        { paymentMethod: 'YAPE', amount: '10.00' },
+        { paymentMethod: 'YAPE', amount: '4.00' },
+      ]
+      await despachar(trabajo({ order: { ...pedido, payments: pagos } }))
+      const papel = texto(impresos[0])
+      expect(papel).toMatch(/Yape.*14\.00/i)
+      expect(papel).toMatch(/Tarjeta.*6\.00/i)
+
+      await despachar(trabajo({ order: { ...pedido, payments: [{ paymentMethod: 'YAPE', amount: '20.00' }] } }))
+      expect(texto(impresos[1])).not.toMatch(/yape/i)
+    })
   })
 
   describe('RECEIPT con y sin preventa', () => {

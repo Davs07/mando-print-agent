@@ -201,6 +201,36 @@ function groupKitchenItems(items: any[]): KitchenGroup[] {
   )
 }
 
+/** Copia de `ETIQUETA_DE_METODO` (`@mando/dominio/hoy`): este repo no puede importarlo. */
+const ETIQUETA_DE_METODO: Record<string, string> = {
+  CASH: 'Efectivo',
+  CARD: 'Tarjeta',
+  YAPE: 'Yape',
+  PLIN: 'Plin',
+  MOBILE_PAYMENT: 'Pago móvil',
+  CREDIT: 'Crédito',
+  OTHER: 'Otro',
+}
+
+/**
+ * Cuánto se pagó con cada método, el mayor primero, o `null` si fue con uno solo.
+ * Misma regla que `pagosPorMetodo` del panel: el papel tiene que salir igual por
+ * los dos caminos. Los importes llegan como texto desde la API.
+ */
+function pagosPorMetodo(pagos: unknown): { label: string; amount: number }[] | null {
+  if (!Array.isArray(pagos)) return null
+  const centimos = new Map<string, number>()
+  for (const p of pagos) {
+    const metodo = String(p?.paymentMethod ?? 'OTHER')
+    const monto = Math.round((Number(p?.amount) || 0) * 100)
+    if (monto > 0) centimos.set(metodo, (centimos.get(metodo) ?? 0) + monto)
+  }
+  if (centimos.size < 2) return null
+  return [...centimos]
+    .sort(([, a], [, b]) => b - a)
+    .map(([metodo, monto]) => ({ label: ETIQUETA_DE_METODO[metodo] ?? metodo, amount: monto / 100 }))
+}
+
 /**
  * Adapta el pedido que llega por websocket a la forma neutra del paquete.
  *
@@ -216,7 +246,9 @@ function aTicketOrder(order: Record<string, unknown>): TicketOrder {
     createdAt: o.createdAt ?? null,
     serviceType: o.serviceType ?? null,
     tableName: String(o.table?.name || o.table?.number || ''),
-    customerName: o.customerName ?? null,
+    customerName: o.customerName ?? o.customer?.name ?? null,
+    // Solo un pedido a domicilio la trae: la comanda dice a dónde va.
+    deliveryAddress: o.deliveryAddress ?? null,
     attendantName: o.user?.name || o.collaborator?.user?.name || null,
     notes: o.notes ?? null,
     // Los importes: sin ellos el comprobante sale con TOTAL 0.00. La comanda no
@@ -225,6 +257,7 @@ function aTicketOrder(order: Record<string, unknown>): TicketOrder {
     tax: o.tax ?? null,
     discount: o.discount ?? null,
     total: o.total ?? null,
+    payments: pagosPorMetodo(o.payments),
     items: (o.items ?? []).map((item: any) => ({
       quantity: item.quantity,
       name: item.menuItem?.name || item.item?.name || item.menuItemId || 'Item',

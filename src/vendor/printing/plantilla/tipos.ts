@@ -51,6 +51,7 @@ export type BlockType =
   | "date"
   | "table_service"
   | "customer"
+  | "delivery_address"
   | "attendant"
   | "order_notes"
   | "items"
@@ -58,6 +59,7 @@ export type BlockType =
   | "discount"
   | "tax"
   | "total"
+  | "payments"
   | "electronic_document"
   | "legal_notice"
   // Boleta y factura electrónica (SUNAT)

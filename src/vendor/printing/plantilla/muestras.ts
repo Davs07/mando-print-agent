@@ -167,12 +167,17 @@ const CON_NOTAS: TicketOrder = {
   serviceType: "DOMICILIO",
   tableName: null,
   customerName: "Maria Fernanda Quispe Huaman",
+  deliveryAddress: "Jr. Amazonas 450, urb. Los Pinos, Cajamarca",
   attendantName: "Lucia",
   notes: "Tocar el timbre dos veces. Sin aji en ninguno de los platos: la senora es alergica al mani.",
   subtotal: 153,
   discount: 15.3,
   tax: 21,
   total: 137.7,
+  payments: [
+    { label: "Yape", amount: 100 },
+    { label: "Efectivo", amount: 37.7 },
+  ],
   items: [
     {
       quantity: 1,

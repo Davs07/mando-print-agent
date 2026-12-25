@@ -183,6 +183,13 @@ export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
     grupo: "Pedido",
     admite: { ...TODO, label: true },
   },
+  delivery_address: {
+    type: "delivery_address",
+    nombre: "Dirección de entrega",
+    descripcion: "A dónde se lleva un pedido a domicilio. En los demás pedidos no sale.",
+    grupo: "Pedido",
+    admite: { ...TODO, label: true },
+  },
   attendant: {
     type: "attendant",
     nombre: "Quién atiende",
@@ -261,6 +268,13 @@ export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
     descripcion: "Lo que se cobra.",
     grupo: "Importes",
     admite: { ...TODO, label: true },
+  },
+  payments: {
+    type: "payments",
+    nombre: "Pagos por método",
+    descripcion: "Cuánto se pagó con cada método. Solo sale si se pagó con más de uno.",
+    grupo: "Importes",
+    admite: TODO,
   },
   electronic_document: {
     type: "electronic_document",
@@ -534,6 +548,7 @@ const DE_PEDIDO: BlockType[] = [
   "date",
   "table_service",
   "customer",
+  "delivery_address",
   "attendant",
   "order_notes",
   "items",
@@ -554,7 +569,7 @@ const DE_COBRO: BlockType[] = [
 export const BLOQUES_DE: Record<DocumentKind, readonly BlockType[]> = {
   comanda: DE_PEDIDO,
   precuenta: [...DE_COBRO, "legal_notice"],
-  comprobante: [...DE_COBRO, "electronic_document"],
+  comprobante: [...DE_COBRO, "payments", "electronic_document"],
   electronico: [
     "business_name",
     "address",
@@ -615,6 +630,12 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "date", align: "center", options: { format: "time" } },
     { type: "table_service", align: "center" },
     { type: "customer", label: "Cliente", align: "center", visible: false },
+    /**
+     * La dirección va con los datos del pedido y antes de las notas: quien arma
+     * el reparto la busca ahí. Visible de fábrica porque solo sale cuando el
+     * pedido es a domicilio y la trae.
+     */
+    { type: "delivery_address", label: "Dirección", align: "center" },
     { type: "attendant", label: "Atiende", align: "center" },
     /**
      * Las notas van ANTES que los platos: «cliente con prisa», «alergia al
@@ -638,6 +659,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "business_document", label: "RUC", align: "center" },
     { type: "table_service", align: "center" },
     { type: "customer", label: "Cliente", align: "center" },
+    { type: "delivery_address", label: "Dirección", align: "center" },
     { type: "attendant", label: "Atiende", align: "center" },
     sep("dashes"),
     { type: "items" },
@@ -665,6 +687,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "business_document", label: "RUC", align: "center" },
     { type: "table_service", align: "center" },
     { type: "customer", label: "Cliente", align: "center" },
+    { type: "delivery_address", label: "Dirección", align: "center" },
     { type: "electronic_document", align: "center" },
     { type: "attendant", label: "Atiende", align: "center" },
     sep("dashes"),
@@ -675,6 +698,7 @@ export const ESQUELETOS: Record<DocumentKind, readonly Semilla[]> = {
     { type: "discount", label: "Descuento", visible: false },
     { type: "tax", label: "IGV", visible: false },
     { type: "total", label: "TOTAL", bold: true, align: "right" },
+    { type: "payments", align: "right" },
     { type: "text", text: "Gracias por su preferencia.", align: "center" },
   ],
   /**

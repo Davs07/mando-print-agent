@@ -117,6 +117,7 @@ export function plantillaDesdeFormato(
           align: "center",
           visible: !!b.kitchenShowCustomerName,
         });
+        poner("delivery_address", { label: "Dirección", size: s, align: "center" });
         poner("attendant", { label: "Atiende", size: s, align: "center" });
       },
       notes: () =>
@@ -190,6 +191,7 @@ export function plantillaDesdeFormato(
           align: "center",
           visible: !!b.receiptShowCustomerName,
         });
+        poner("delivery_address", { label: "Dirección", size: s, align: "center" });
         poner("electronic_document", { size: s, align: "center", visible: !preventa });
         poner("attendant", { label: "Atiende", size: s, align: "center" });
       },
@@ -220,6 +222,7 @@ export function plantillaDesdeFormato(
           bold: encendida(fmt.boldTotal),
           align: "right",
         });
+        if (!preventa) poner("payments", { align: "right" });
         if (preventa) {
           poner("legal_notice", {
             text: "PREVENTA\nNo es comprobante de pago",

@@ -18,7 +18,7 @@ import {
 } from "../types";
 import { plantillaDeFormato } from "../plantilla/leer";
 import { encodeDocumento } from "../plantilla/motor";
-import { escapeText, groupKitchenItems, wrapText } from "./helpers";
+import { escapeText, groupKitchenItems, wrapNote, wrapText } from "./helpers";
 
 /** Secciones de la comanda, en su orden por defecto. */
 const KITCHEN_SECTIONS = DEFAULT_KITCHEN_FORMAT.sectionOrder as PrintSectionKey[];
@@ -147,6 +147,14 @@ export function encodeKitchenTicket(
       if (branding.kitchenShowCustomerName && order.customerName) {
         e = e.text(uc("Cliente: " + escapeText(order.customerName))).newline();
       }
+      if (order.deliveryAddress) {
+        for (const linea of wrapText(
+          uc(escapeText("Dirección: " + order.deliveryAddress)),
+          columnasA(cuerpo("meta")),
+        )) {
+          e = e.text(linea).newline();
+        }
+      }
       if (order.attendantName) {
         e = e.text(uc("Atiende: " + escapeText(order.attendantName))).newline();
       }
@@ -223,8 +231,23 @@ export function encodeKitchenTicket(
           e = e.width(1).height(1).bold(eb());
 
           if (branding.kitchenShowItemNotes && item.notes) {
-            const note = escapeText(item.notes);
-            e = e.text("  * " + note.substring(0, columns - 4)).newline();
+            /**
+             * La nota se PARTE en líneas, no se recorta: lo que el mozo escribe
+             * («sin ají, con mayonesa, sin cebolla») es justo lo que la cocina
+             * necesita leer entero, y en 58mm solo entran 28 caracteres.
+             *
+             * La sangría es de adorno: el encoder descarta los espacios
+             * iniciales de `.text()`, así que la viñeta sale pegada al borde y
+             * las continuaciones también. Cada línea cabe en `columns - 4`, y
+             * con la viñeta («* », 2 columnas) queda margen de sobra.
+             *
+             * Se parte primero por los saltos de línea de la nota (`wrapNote`):
+             * `wrapText` solo conoce el espacio y dejaba palabras sueltas.
+             */
+            const lineas = wrapNote(escapeText(item.notes), Math.max(1, columns - 4));
+            lineas.forEach((linea, i) => {
+              e = e.text((i === 0 ? "  * " : "    ") + linea).newline();
+            });
           }
         }
       }
