@@ -79,7 +79,7 @@ export function resumirEstado(e: EstadoDeLaApp): ResumenGeneral {
   return {
     tono: 'bien',
     titulo: varias ? 'Listas para imprimir' : 'Lista para imprimir',
-    detalle: 'Los pedidos salen solos. Puedes cerrar esta ventana: seguimos junto al reloj de Windows.',
+    detalle: 'Los pedidos salen solos. Puedes cerrar esta ventana: seguimos junto al reloj.',
     accion: { tipo: 'prueba', texto: varias ? 'Probar todas' : 'Imprimir prueba' },
   }
 }
@@ -114,7 +114,10 @@ export const ETIQUETA_DE_ESTADO: Record<TicketEnPantalla['estado'], { texto: str
 export const pideDecision = (t: TicketEnPantalla): boolean =>
   t.estado === 'por_confirmar' || t.estado === 'vencido' || t.estado === 'fallido'
 
-const TIPO: Record<string, string> = { windows: 'USB', network: 'Red', serial: 'Puerto COM', file: 'Archivo' }
+/** La conexión se busca en otro sitio y con otros nombres. */
+export const enMac = globalThis.navigator?.userAgent.includes('Macintosh') ?? false
+
+const TIPO: Record<string, string> = { windows: 'USB', network: 'Red', serial: enMac ? 'Puerto serie' : 'Puerto COM', file: 'Archivo' }
 
 /** «USB · 80 mm» */
 export const conexionDe = (i: ImpresoraEnPantalla): string =>

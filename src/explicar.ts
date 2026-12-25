@@ -30,7 +30,7 @@ const REGLAS: Array<[RegExp, Explicacion]> = [
   [
     /codigo 1801|no coincide con ninguna impresora/i,
     {
-      titulo: 'Windows no encuentra esa impresora',
+      titulo: 'No encontramos esa impresora',
       queHacer: 'Elígela de nuevo en Configuración: puede que le hayan cambiado el nombre.',
     },
   ],

@@ -64,6 +64,16 @@ const config: Configuration = {
   mac: {
     target: [{ target: 'dmg', arch: ['x64', 'arm64'] }],
     artifactName: 'mando-print-agent-macos-${arch}.${ext}',
+    category: 'public.app-category.business',
+    // Firma local, sin certificado de Apple: al descargarla macOS avisa, pero se puede
+    // abrir. Sin ninguna firma dice que la app está «dañada» y no deja.
+    identity: '-',
+    // Los mismos idiomas con los nombres de Mac. Con los de arriba se borraba el inglés.
+    electronLanguages: ['es', 'es_419', 'en'],
+    extendInfo: {
+      // macOS pregunta antes de dejar hablar con un equipo de la red.
+      NSLocalNetworkUsageDescription: 'Para imprimir en las ticketeras conectadas a tu red.',
+    },
   },
   linux: {
     target: [{ target: 'AppImage', arch: ['x64'] }],

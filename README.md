@@ -37,11 +37,17 @@ espera a que confirme que terminó (`GS r`). A la que no sabe contestar se le im
 **Lo que no detecta:** la falta de papel en una ticketera de red que no contesta, o por USB o
 puerto COM. Ahí el agente sabe que recibió los datos, no que el papel salió.
 
+En Mac, la impresora «Cable USB» va por el sistema de impresión de macOS (`src/impresora-de-mac.ts`).
+Tiene que estar agregada en Ajustes del Sistema → Impresoras y escáneres. Apagada, el ticket no se
+queda en la cola de macOS: vuelve a la del agente.
+
 ## Actualizaciones
 
 Desde la 1.5.0 la app se actualiza sola desde GitHub Releases. Se instala con una hora sin
 tickets y la ventana cerrada, al salir de la app, o con «Actualizar ahora». Las versiones
 anteriores no se actualizan solas: hay que instalar la 1.5.0 encima, una vez.
+
+En Mac no se actualiza sola: macOS lo exige firmada con un certificado de Apple (Developer ID).
 
 ## Instalación
 
@@ -53,6 +59,10 @@ Descarga el instalador desde GitHub Releases:
 - macOS Intel: `mando-print-agent-macos-x64.dmg`
 - macOS Apple Silicon: `mando-print-agent-macos-arm64.dmg`
 - Linux: `mando-print-agent-linux-x64.AppImage`
+
+En Mac, arrastra la app a Aplicaciones. Como no está firmada, la primera vez macOS la bloquea: ábrela
+desde Ajustes del Sistema → Privacidad y seguridad → «Abrir igualmente». Si imprime por red, acepta el
+permiso de red local.
 
 Abre la app, pega tu token `mpa_...`, configura la impresora y guarda. La app reinicia el agente automáticamente.
 
@@ -226,6 +236,13 @@ node tests/e2e/app.mjs
 En un Windows con **Control inteligente de aplicaciones**, `npm run dist` no funciona: bloquea
 los `.exe` sin firma.
 
+Los DMG se arman en un Mac:
+
+```bash
+npm run electron:build
+npx electron-builder --mac --arm64 --x64 -c electron-builder.config.ts --publish never -c.npmRebuild=false
+```
+
 ## Generación de token
 
 1. En el panel de Mando: **Ajustes → Dispositivos → Agente de Impresión**
@@ -243,6 +260,7 @@ src/
   windows-host.ts  PowerShell residente de WindowsPrinter (protocolo por stdin)
   agent.ts     Cliente WebSocket + gestión de trabajos de impresión
   impresora-de-red.ts   TCP 9100: pregunta si está lista y espera a que termine
+  impresora-de-mac.ts   La agregada en un Mac (USB), por `lp`
   cola.ts      Cola en disco: orden, reintentos, vencimiento y reimpresión
   errores-impresion.ts  ¿Pudo salir el papel? De eso depende reintentar o preguntar
   explicar.ts  Del error técnico a qué pasó y qué hacer

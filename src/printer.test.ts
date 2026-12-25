@@ -27,6 +27,7 @@ vi.mock('child_process', () => ({
 
 import * as net from 'net'
 import * as fs from 'fs'
+import { MacPrinter } from './impresora-de-mac'
 import { execFile } from 'child_process'
 import { NetworkPrinter, FilePrinter, WindowsPrinter, createPrinter } from '../src/printer'
 import type { PrintAgentConfig } from '../src/config'
@@ -500,12 +501,18 @@ describe('createPrinter', () => {
     ).rejects.toThrow('PRINTER_NAME')
   })
 
-  it('devuelve WindowsPrinter cuando printerType=windows con nombre válido', async () => {
-    const printer = await createPrinter({
-      ...baseConfig,
-      printerType: 'windows',
-      printerName: 'POS-80C',
-    })
-    expect(printer).toBeInstanceOf(WindowsPrinter)
+  it.each([
+    ['win32', WindowsPrinter],
+    ['darwin', MacPrinter],
+  ])('la agregada en el equipo, en %s, va por su propio sistema de impresión', async (plataforma, clase) => {
+    const original = process.platform
+    Object.defineProperty(process, 'platform', { value: plataforma, configurable: true })
+    try {
+      const printer = await createPrinter({ ...baseConfig, printerType: 'windows', printerName: 'POS-80C' })
+      expect(printer).toBeInstanceOf(clase)
+      printer.close?.()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true })
+    }
   })
 })

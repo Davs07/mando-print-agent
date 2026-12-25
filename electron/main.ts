@@ -212,7 +212,7 @@ function createWindow(): void {
     mainWindow = null
     if (saliendoDeVerdad || leerMarcas().avisoDeBandeja) return
     ponerMarcas({ avisoDeBandeja: true })
-    notificar('Mando sigue imprimiendo', 'Lo encuentras junto al reloj de Windows.')
+    notificar('Mando sigue imprimiendo', 'Lo encuentras junto al reloj.')
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -458,7 +458,7 @@ function refrescarBandeja(): void {
       { label: 'Reiniciar agente', click: () => void startAgent() },
       { type: 'separator' },
       {
-        label: 'Iniciar con Windows',
+        label: process.platform === 'darwin' ? 'Abrir al iniciar sesión' : 'Iniciar con Windows',
         type: 'checkbox',
         checked: inicio,
         click: (item) => ponerInicioConWindows(item.checked),
@@ -480,6 +480,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => mostrarVentana())
+  // Mac: clic en el Dock con la ventana cerrada.
+  app.on('activate', () => mostrarVentana())
 
   void app.whenReady().then(async () => {
     migrarConfigAntigua()
@@ -489,7 +491,11 @@ if (!app.requestSingleInstanceLock()) {
 
     // Arrancado por Windows o tras actualizarse solo: trabaja en la bandeja sin
     // robarle la pantalla a nadie. Si falta configurarlo, sí hay que enseñarlo.
-    const oculta = process.argv.includes('--oculto') || leerMarcas().arrancarOculta === true
+    const oculta =
+      process.argv.includes('--oculto') ||
+      leerMarcas().arrancarOculta === true ||
+      // Mac no pasa argumentos al abrir la app con la sesión: lo dice de esta forma.
+      (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin)
     if (leerMarcas().arrancarOculta) ponerMarcas({ arrancarOculta: false })
     const faltaConfigurar = app.isPackaged && !hayToken(leerEnv())
     if (!oculta || faltaConfigurar) createWindow()

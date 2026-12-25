@@ -42,8 +42,9 @@ export function iniciarActualizador(o: OpcionesDelActualizador): Actualizador {
     autoUpdater.quitAndInstall(true, true)
   }
 
-  // Sin empaquetar no hay instalación que actualizar.
-  if (!app.isPackaged) return { instalar }
+  // Sin empaquetar no hay instalación que actualizar. Y macOS solo deja actualizarse a
+  // las apps firmadas con un certificado de Apple, que esta todavía no tiene.
+  if (!app.isPackaged || process.platform === 'darwin') return { instalar }
 
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true

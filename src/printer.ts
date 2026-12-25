@@ -5,6 +5,7 @@ import { execFile } from 'child_process'
 import type { ConexionDeImpresora, ConfigDeImpresora } from './config'
 import { ErrorDeImpresion, mensajeDe } from './errores-impresion'
 import { NetworkPrinter } from './impresora-de-red'
+import { MacPrinter } from './impresora-de-mac'
 import {
   CODIGO_CSHARP,
   ErrorDeImpresora,
@@ -396,6 +397,9 @@ export async function createPrinter(config: ConexionDeImpresora): Promise<Printe
             '(el nombre exacto con el que aparece en Dispositivos e impresoras)',
         )
       }
+      // El tipo se llama `windows` desde antes de que hubiera Mac: es «la que ya está
+      // agregada en el equipo».
+      if (process.platform === 'darwin') return new MacPrinter(config.printerName)
       const impresora = new WindowsPrinter(config.printerName)
       // Sin esperar: la app no debe tardar en abrir porque PowerShell compila. Si
       // algo sale mal, el primer ticket lo vuelve a intentar y dice el error.

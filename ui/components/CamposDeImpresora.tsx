@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { Valores } from '../../electron/ipc-types'
 import { claveDeImpresora, PUESTO_PRINCIPAL, type DatoDeImpresora } from '../../src/claves-de-impresora'
+import { enMac } from '../estado'
 import { Boton, Campo, CLASES_DE_CAMPO } from './piezas'
 
 export const VALORES_INICIALES: Valores = {
@@ -16,10 +17,14 @@ export const VALORES_INICIALES: Valores = {
 }
 
 const CONEXIONES = [
-  { valor: 'windows', titulo: 'Cable USB', ayuda: 'La más común. Ya está instalada en Windows.' },
+  { valor: 'windows', titulo: 'Cable USB', ayuda: `La más común. Ya está ${enMac ? 'agregada en este Mac' : 'instalada en Windows'}.` },
   { valor: 'network', titulo: 'Red o WiFi', ayuda: 'Tiene su propia dirección IP.' },
-  { valor: 'serial', titulo: 'Puerto COM', ayuda: 'Figura como COM1, COM3…' },
+  enMac
+    ? { valor: 'serial', titulo: 'Puerto serie', ayuda: 'Empieza con /dev/cu.' }
+    : { valor: 'serial', titulo: 'Puerto COM', ayuda: 'Figura como COM1, COM3…' },
 ]
+
+const PUERTO_DE_EJEMPLO = enMac ? '/dev/cu.usbserial-110' : 'COM3'
 
 /** Lo que trae una impresora recién agregada. */
 export const valoresDeOtraImpresora = (id: string): Valores => ({
@@ -35,7 +40,7 @@ export function faltaEnImpresora(v: Valores, id: string = PUESTO_PRINCIPAL): str
   const tipo = v[claveDeImpresora(id, 'TYPE')]
   if (tipo === 'windows' && falta('NAME')) return 'Elige tu impresora.'
   if (tipo === 'network' && falta('HOST')) return 'Escribe la dirección IP de la impresora.'
-  if (tipo === 'serial' && falta('SERIAL_PATH')) return 'Escribe el puerto, por ejemplo COM3.'
+  if (tipo === 'serial' && falta('SERIAL_PATH')) return `Escribe el puerto, por ejemplo ${PUERTO_DE_EJEMPLO}.`
   return null
 }
 
@@ -168,11 +173,11 @@ export default function CamposDeImpresora({
 
       {tipo === 'serial' && (
         <div className="grid grid-cols-2 gap-2">
-          <Campo etiqueta="Puerto" ayuda="Míralo en el Administrador de dispositivos.">
+          <Campo etiqueta="Puerto" ayuda={enMac ? 'En la Terminal: ls /dev/cu.*' : 'Míralo en el Administrador de dispositivos.'}>
             <input
               value={valor('SERIAL_PATH')}
               onChange={(e) => cambiar('SERIAL_PATH', e.target.value.trim())}
-              placeholder="COM3"
+              placeholder={PUERTO_DE_EJEMPLO}
               spellCheck={false}
               className={CLASES_DE_CAMPO}
             />

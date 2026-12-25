@@ -38,7 +38,7 @@ describe('guardar la configuración', () => {
 
 describe('explicar un fallo', () => {
   it.each([
-    ["No se pudo imprimir en \"X\": No se pudo abrir la impresora 'X' (codigo 1801) - ese nombre no coincide", 'Windows no encuentra esa impresora'],
+    ["No se pudo imprimir en \"X\": No se pudo abrir la impresora 'X' (codigo 1801) - ese nombre no coincide", 'No encontramos esa impresora'],
     ["La impresora 'POS-80C' esta apagada o desconectada", 'La impresora está apagada o desconectada'],
     ['connect ECONNREFUSED 192.168.1.50:9100', 'La impresora no responde en la red'],
     ['Tiempo de espera agotado conectando a 10.0.0.9:9100', 'La impresora no responde en la red'],
