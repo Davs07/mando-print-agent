@@ -117,6 +117,17 @@ PRINTER_PORT=9100
 PAPER_WIDTH=80mm
 ```
 
+No necesita driver, pero sí estar en la misma red que la PC. Si no responde:
+
+1. Imprime su ticket de autoprueba: ahí sale su IP. `192.168.8.x` y `192.168.100.x` no se ven entre sí.
+2. Comprueba el puerto: `Test-NetConnection <ip> -Port 9100`.
+3. La IP se cambia en su página, `http://<ip>/`, y se aplica al reiniciarla. Al llevarla a otro local
+   casi siempre hay que cambiarla; en algunos modelos el DHCP se apaga solo al recibir la primera IP.
+4. Reserva la IP en el router, para que no se la dé a otro equipo.
+
+La guía completa, con cómo probar un ticket en papel, está en `docs/ticketeras-y-agente.md` de
+mando-platform (privado).
+
 ### Impresora USB/Serie (Windows)
 ```env
 MANDO_AGENT_TOKEN=mpa_xxxxxxxxxxxx.yyyyyyyyyyyyyyyyyyy
@@ -248,8 +259,8 @@ npx electron-builder --mac --arm64 --x64 -c electron-builder.config.ts --publish
 
 ## Generación de token
 
-1. En el panel de Mando: **Ajustes → Dispositivos → Agente de Impresión**
-2. Clic en **Registrar nuevo agente**
+1. En el panel de Mando: **Configuración → Impresoras y tickets → Mando Print Agent**
+2. Clic en **Generar código**
 3. Copiar el token generado (solo se muestra una vez)
 4. Pegarlo en `MANDO_AGENT_TOKEN` del `.env`
 
