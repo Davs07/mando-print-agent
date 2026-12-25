@@ -50,6 +50,7 @@ export {
   contenidoQrSunat,
 } from "./fiscal";
 export {
+  CORRECCION_DE_QR,
   modulosDeQr,
   tamanoDeModuloQr,
   ladoDeQrEnMm,

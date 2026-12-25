@@ -33,7 +33,7 @@ import ReceiptPrinterEncoder, {
 
 import type { CashCloseData, CashCloseMovement } from "../escpos/cash-close";
 import { escapeText, groupKitchenItems, wrapText } from "../escpos/helpers";
-import { tamanoDeModuloQr } from "../escpos/qr";
+import { CORRECCION_DE_QR, tamanoDeModuloQr } from "../escpos/qr";
 import {
   amountToWords,
   esDocumentoAnonimo,
@@ -414,8 +414,7 @@ class Papel {
       .qrcode(contenido, {
         model: 2,
         size: tamanoDeModuloQr(contenido, ancho),
-        // M recupera el 15 % dañado: el papel térmico se ensucia y se dobla.
-        errorlevel: "m",
+        errorlevel: CORRECCION_DE_QR.toLowerCase(),
       })
       .align("left");
     this.abierta = false;

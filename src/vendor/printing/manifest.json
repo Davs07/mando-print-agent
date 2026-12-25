@@ -5,17 +5,17 @@
     "escpos/electronic.ts": "262d79a971cad3c0",
     "escpos/helpers.ts": "d90a8ee0feb74982",
     "escpos/kitchen.ts": "bd215d20f5e4134b",
-    "escpos/qr.ts": "1e05000844cb8a45",
+    "escpos/qr.ts": "66c9d7edad13e3d9",
     "escpos/receipt.ts": "fea51225a853c704",
     "fiscal.ts": "5f51355a2bf79df4",
     "format.ts": "3a8d861e550e2adb",
-    "index.ts": "4399ec4d41af268f",
+    "index.ts": "dbcc854c14ec255b",
     "logo.ts": "7a4274f7c4b0841c",
     "plantilla/catalogo.ts": "367498f0e75d066f",
     "plantilla/index.ts": "82b21b1d66ff239c",
     "plantilla/leer.ts": "800e578167cf795e",
     "plantilla/legado.ts": "aeea927ff50e6533",
-    "plantilla/motor.ts": "cfdea9952fb28f25",
+    "plantilla/motor.ts": "9329c21e85ef683b",
     "plantilla/muestras.ts": "bb037a5fff143e2f",
     "plantilla/presets.ts": "6821947d26f185a6",
     "plantilla/testing.ts": "e940378189d515d9",
@@ -27,5 +27,5 @@
     "receipt-printer-encoder.d.ts": "9fd010792d667241",
     "types.ts": "c9638afc2bac334f"
   },
-  "commit": "e4f319ba0"
+  "commit": "c9a41b131"
 }
