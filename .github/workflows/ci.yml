@@ -54,7 +54,11 @@ jobs:
 
       # Una versión «siguiente» solo para comprobar que esta se sabe actualizar.
       - name: Armar una versión siguiente de mentira
-        run: npx electron-builder -c electron-builder.config.ts --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=release-siguiente
+        shell: bash
+        run: |
+          npm version 99.0.0 --no-git-tag-version
+          npm run dist -- -c.directories.output=release-siguiente
+          git checkout -- package.json package-lock.json
 
       - name: Bajar la versión publicada hoy
         shell: bash

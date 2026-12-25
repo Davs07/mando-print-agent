@@ -2,13 +2,17 @@
 import { createRequire } from 'node:module'
 import http from 'node:http'
 import net from 'node:net'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 export const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const { Server } = createRequire(path.join(RAIZ, 'package.json'))('socket.io')
 export const TOKEN = 'mpag_bueno.123'
+
+/** En Linux los .exe corren con Wine (ver Dockerfile) y ven el disco como `Z:`. */
+export const WINE = process.platform === 'linux'
+export const rutaDeWindows = (ruta) => (WINE ? `Z:${ruta.replaceAll('/', '\\')}` : ruta)
 export const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export function marcador() {
@@ -105,6 +109,16 @@ export function lanzar(exe, args) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !/^(ELECTRON|MANDO_|PRINTER_)/.test(k)),
   )
+  if (WINE && exe.endsWith('.exe')) {
+    // Con la salida capturada, Electron no llega a arrancar bajo Wine. Y el proceso
+    // que se lanza no es la app sino quien la abre: para cerrarla hay que cerrar Wine.
+    const app = spawn('wine', [exe, ...args, '--no-sandbox', '--disable-gpu'], { env, stdio: 'ignore' })
+    app.kill = () => {
+      execFileSync('wineserver', ['-k'])
+      return true
+    }
+    return app
+  }
   const app = spawn(exe, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
   const registrar = (d) => process.env.VER_LOG && process.stdout.write(d)
   app.stdout.on('data', registrar)

@@ -8,13 +8,13 @@
  *
  *   node tests/e2e/actualizacion.mjs <setup publicado> <setup nuevo> <carpeta con la versión siguiente>
  *
- * ⚠️ Instala programas y escribe en `%APPDATA%`: solo corre en CI.
+ * ⚠️ Instala programas y escribe en `%APPDATA%`: solo corre en CI o en el contenedor.
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { dormir, lanzar, mandoFalso, marcador, TOKEN, trabajo, ventana } from './comun.mjs'
+import { dormir, lanzar, mandoFalso, marcador, rutaDeWindows, TOKEN, trabajo, ventana, WINE } from './comun.mjs'
 
 if (!process.env.CI) throw new Error('Instala programas de verdad: solo en CI')
 const [publicado, nuevo, siguiente] = process.argv.slice(2).map((p) => path.resolve(p))
@@ -24,15 +24,21 @@ const mando = await mandoFalso()
 const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 const versionSiguiente = /^version: (.+)$/m.exec(fs.readFileSync(path.join(siguiente, 'latest.yml'), 'utf8'))[1].trim()
 
+const usuario = WINE ? path.join(process.env.WINEPREFIX, 'drive_c', 'users', process.env.USER) : null
+const LOCAL = usuario ? path.join(usuario, 'AppData', 'Local') : process.env.LOCALAPPDATA
+const ROAMING = usuario ? path.join(usuario, 'AppData', 'Roaming') : process.env.APPDATA
+const ejecutar = (exe, args, opciones) =>
+  WINE ? execFileSync('wine', [exe, ...args], opciones) : execFileSync(exe, args, opciones)
+
 const matar = () => {
   try {
-    execFileSync('taskkill', ['/F', '/T', '/IM', 'Mando Print Agent.exe'], { stdio: 'ignore' })
+    ejecutar('taskkill', ['/F', '/T', '/IM', 'Mando Print Agent.exe'], { stdio: 'ignore' })
   } catch {
     // no estaba abierta
   }
 }
-const instalar = (setup) => execFileSync(setup, ['/S'], { stdio: 'inherit', timeout: 180_000 })
-const programas = path.join(process.env.LOCALAPPDATA, 'Programs')
+const instalar = (setup) => ejecutar(setup, ['/S'], { stdio: 'inherit', timeout: 180_000 })
+const programas = path.join(LOCAL, 'Programs')
 const exeInstalado = () => {
   for (const carpeta of fs.readdirSync(programas)) {
     const exe = path.join(programas, carpeta, 'Mando Print Agent.exe')
@@ -41,26 +47,26 @@ const exeInstalado = () => {
   throw new Error('No quedó instalada')
 }
 
-const papel = path.join(process.env.RUNNER_TEMP, 'papel.bin')
+const papel = path.join(process.env.RUNNER_TEMP ?? '/tmp', 'papel.bin')
 const salioEnPapel = (texto) => fs.existsSync(papel) && fs.readFileSync(papel, 'latin1').includes(texto)
 
 try {
   console.log('1. De la versión publicada a esta')
   instalar(publicado)
   // La primera vez crea su carpeta: así se sabe cuál es sin suponerlo.
-  const antes = new Set(fs.readdirSync(process.env.APPDATA))
+  const antes = new Set(fs.readdirSync(ROAMING))
   lanzar(exeInstalado(), [])
   let datos
   await m.hasta(() => {
-    const creada = fs.readdirSync(process.env.APPDATA).find((c) => !antes.has(c) && /mando/i.test(c))
-    datos = creada && path.join(process.env.APPDATA, creada)
+    const creada = fs.readdirSync(ROAMING).find((c) => !antes.has(c) && /mando/i.test(c))
+    datos = creada && path.join(ROAMING, creada)
     return Boolean(datos)
   }, 'la versión publicada arranca')
   await dormir(2000)
   matar()
   fs.writeFileSync(
     path.join(datos, '.env'),
-    `MANDO_AGENT_TOKEN=${TOKEN}\nMANDO_BACKEND_URL=${mando.url}\nPRINTER_TYPE=file\nPRINTER_FILE_PATH=${papel}\nPAPER_WIDTH=58mm\n`,
+    `MANDO_AGENT_TOKEN=${TOKEN}\nMANDO_BACKEND_URL=${mando.url}\nPRINTER_TYPE=file\nPRINTER_FILE_PATH=${rutaDeWindows(papel)}\nPAPER_WIDTH=58mm\n`,
   )
   const configuracion = fs.readFileSync(path.join(datos, '.env'), 'utf8')
 

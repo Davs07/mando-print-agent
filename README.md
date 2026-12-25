@@ -165,8 +165,18 @@ git push origin vX.Y.Z
 ```
 
 GitHub Actions arma el instalador, prueba la app empaquetada, la actualización desde la versión
-publicada y la actualización automática; solo entonces publica. En un Windows con **Control
-inteligente de aplicaciones** no se puede armar en local: bloquea los `.exe` sin firma.
+publicada y la actualización automática; solo entonces publica.
+
+Sin GitHub Actions, lo mismo con Docker:
+
+```bash
+docker build --target instalador --output release-docker .      # el instalador
+docker build --target prueba -t mando-print-agent-prueba .      # app empaquetada y actualizaciones
+docker run --rm --init --shm-size=1g mando-print-agent-prueba
+```
+
+En un Windows con **Control inteligente de aplicaciones**, `npm run dist` no funciona: bloquea
+los `.exe` sin firma.
 
 ## Generación de token
 

@@ -1,0 +1,12 @@
+*
+!package.json
+!package-lock.json
+!tsconfig*.json
+!*.config.ts
+!.env.example
+!build
+!electron
+!scripts
+!src
+!ui
+!tests

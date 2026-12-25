@@ -1,3 +1,6 @@
 # La copia de @mando/printing se verifica por hash: git no debe cambiarle los
 # finales de línea, o en Windows parecería «editada a mano».
 src/vendor/printing/** -text
+
+# Corre dentro de un contenedor Linux: con CRLF, bash no lo ejecuta.
+*.sh text eol=lf

@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { dormir, impresoraFalsa, lanzar, mandoFalso, marcador, RAIZ, TOKEN, trabajo, ventana } from './comun.mjs'
+import { dormir, impresoraFalsa, lanzar, mandoFalso, marcador, RAIZ, rutaDeWindows, TOKEN, trabajo, ventana } from './comun.mjs'
 
 const empaquetada = process.argv[2] ? path.resolve(process.argv[2]) : null
 const exe = empaquetada ?? createRequire(path.join(RAIZ, 'package.json'))('electron')
@@ -30,7 +30,7 @@ fs.writeFileSync(env, `MANDO_BACKEND_URL=${mando.url}\n`)
 let app
 let v
 async function abrir() {
-  app = lanzar(exe, [...(empaquetada ? [] : [RAIZ]), `--user-data-dir=${datos}`, `--remote-debugging-port=${DEPURACION}`])
+  app = lanzar(exe, [...(empaquetada ? [] : [RAIZ]), `--user-data-dir=${empaquetada ? rutaDeWindows(datos) : datos}`, `--remote-debugging-port=${DEPURACION}`])
   v = await ventana(DEPURACION, m.fallar)
 }
 const ve = (t, que = `se ve «${t}»`) => m.hasta(async () => (await v.texto()).includes(t), que)
