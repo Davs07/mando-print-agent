@@ -35,6 +35,13 @@ export const CAJA_DEL_LOGO: Record<TamanoDeLogo, { ancho: number; alto: number }
   large: { ancho: 368, alto: 240 },
 };
 
+/** Con los datos al lado, el logo deja sitio al texto. */
+export const CAJA_AL_COSTADO: Record<TamanoDeLogo, { ancho: number; alto: number }> = {
+  small: { ancho: 128, alto: 104 },
+  medium: { ancho: 168, alto: 144 },
+  large: { ancho: 208, alto: 184 },
+};
+
 /** Más grande que la caja mayor no aporta nada y pesa. */
 const LADO_GUARDADO = 384;
 /** Por encima de esto un píxel es papel. */
@@ -251,8 +258,8 @@ const multiploDe8 = (n: number) => Math.ceil(n / 8) * 8;
  * alto en múltiplos de 8, que es lo que exige la impresora. Lo casi blanco y lo
  * casi negro no llevan trama: un fondo salpicado de puntos parece suciedad.
  */
-export function tramaDelLogo(logo: ImagenDeLogo, tamano: TamanoDeLogo): TramaDeLogo {
-  const caja = CAJA_DEL_LOGO[tamano] ?? CAJA_DEL_LOGO.medium;
+export function tramaDelLogo(logo: ImagenDeLogo, tamano: TamanoDeLogo, cajas = CAJA_DEL_LOGO): TramaDeLogo {
+  const caja = cajas[tamano] ?? cajas.medium;
   const img = escalar(
     logo,
     { x: 0, y: 0, ancho: logo.ancho, alto: logo.alto },

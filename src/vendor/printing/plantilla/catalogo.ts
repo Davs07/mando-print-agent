@@ -92,6 +92,16 @@ export const DEFINICIONES: Record<BlockType, DefinicionBloque> = {
         ],
         porDefecto: "medium",
       },
+      {
+        key: "position",
+        label: "Dónde va",
+        tipo: "select",
+        opciones: [
+          { value: "top", label: "Arriba" },
+          { value: "side", label: "Al costado de los datos" },
+        ],
+        porDefecto: "top",
+      },
     ],
   },
   business_name: {

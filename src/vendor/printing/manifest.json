@@ -1,6 +1,7 @@
 {
   "origen": "@mando/printing",
   "archivos": {
+    "cabecera.ts": "91e63f889f64f8c7",
     "escpos/cash-close.ts": "fd69d46b7b1786fe",
     "escpos/electronic.ts": "262d79a971cad3c0",
     "escpos/helpers.ts": "d90a8ee0feb74982",
@@ -9,13 +10,14 @@
     "escpos/receipt.ts": "fea51225a853c704",
     "fiscal.ts": "5f51355a2bf79df4",
     "format.ts": "3a8d861e550e2adb",
+    "fuente-12x24.ts": "08ee1d96508739ec",
     "index.ts": "dbcc854c14ec255b",
-    "logo.ts": "7a4274f7c4b0841c",
-    "plantilla/catalogo.ts": "eeaf58e69e212a9e",
+    "logo.ts": "3b94a5010a5a6f67",
+    "plantilla/catalogo.ts": "4a356ab887a6102e",
     "plantilla/index.ts": "82b21b1d66ff239c",
     "plantilla/leer.ts": "800e578167cf795e",
     "plantilla/legado.ts": "aeea927ff50e6533",
-    "plantilla/motor.ts": "a88c402285ff2545",
+    "plantilla/motor.ts": "f9db9668b49d21e2",
     "plantilla/muestras.ts": "bb037a5fff143e2f",
     "plantilla/presets.ts": "6821947d26f185a6",
     "plantilla/testing.ts": "e940378189d515d9",
@@ -27,5 +29,5 @@
     "receipt-printer-encoder.d.ts": "9fd010792d667241",
     "types.ts": "c9638afc2bac334f"
   },
-  "commit": "2642dfddc"
+  "commit": "94db89004"
 }

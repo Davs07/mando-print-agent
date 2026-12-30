@@ -42,7 +42,9 @@ import {
   tipoDeComprobante,
   contenidoQrSunat,
 } from "../fiscal";
-import { tramaDelLogo, type TamanoDeLogo } from "../logo";
+import { columnasAlCostado, componerCabecera, type RenglonDeCabecera } from "../cabecera";
+import { ANCHO_DE_LETRA } from "../fuente-12x24";
+import { CAJA_AL_COSTADO, tramaDelLogo, type TamanoDeLogo, type TramaDeLogo } from "../logo";
 import { parseEscPos } from "../preview/parse";
 import { columnasDe, type PaperWidth, type TicketBranding, type TicketItem, type TicketOrder } from "../types";
 import { DEFINICIONES, TAMANOS, esObligatorio } from "./catalogo";
@@ -344,9 +346,27 @@ class Papel {
       .codepage("cp858");
   }
 
+  /**
+   * Con el logo al costado, lo que escriben los bloques de la cabecera no va al
+   * papel: se guarda para dibujarlo a la derecha del logo, a ese ancho.
+   */
+  private apartado: { columnas: number; renglones: RenglonDeCabecera[] } | null = null;
+
+  apartar(columnas: number): void {
+    if (this.abierta) this.vacia();
+    this.apartado = { columnas, renglones: [] };
+  }
+
+  retirar(): RenglonDeCabecera[] {
+    const renglones = this.apartado?.renglones ?? [];
+    this.apartado = null;
+    return renglones;
+  }
+
   /** Caracteres que entran en una línea con este estilo. */
   ancho(est: Estilo): number {
-    return Math.max(1, Math.floor(columnasDeFuente(this.columnas, est.fuente) / est.ancho));
+    const columnas = this.apartado?.columnas ?? columnasDeFuente(this.columnas, est.fuente);
+    return Math.max(1, Math.floor(columnas / est.ancho));
   }
 
   /**
@@ -356,6 +376,12 @@ class Papel {
    */
   linea(texto: string, est: Estilo, align: BlockAlign = "left", sangria = 0): void {
     const ef = this.ancho(est);
+    if (this.apartado) {
+      // Al costado todo va alineado a la izquierda del hueco.
+      const renglon = { texto: texto.trim().slice(0, ef), ancho: est.ancho, alto: est.alto, negrita: est.bold };
+      this.apartado.renglones.push(renglon);
+      return;
+    }
     const inicial = texto.length - texto.trimStart().length;
     let t = texto.slice(inicial).trimEnd();
     let margen = Math.max(0, sangria) + inicial;
@@ -427,8 +453,11 @@ class Papel {
    * salto propio al cerrar y otro antes si es lo primero del documento.
    */
   logo(logo: Parameters<typeof tramaDelLogo>[0], tamano: TamanoDeLogo, align: BlockAlign): void {
+    this.imagen(tramaDelLogo(logo, tamano), align);
+  }
+
+  imagen(trama: TramaDeLogo, align: BlockAlign): void {
     if (this.abierta) this.vacia();
-    const trama = tramaDelLogo(logo, tamano);
     const antes = this.ids.length === 0;
     this.abierta = true;
     this.enc = this.enc
@@ -442,6 +471,10 @@ class Papel {
 
   /** Una línea en blanco. */
   vacia(n = 1): void {
+    if (this.apartado) {
+      for (let i = 0; i < n; i++) this.apartado.renglones.push({ texto: "", ancho: 1, alto: 1, negrita: false });
+      return;
+    }
     for (let i = 0; i < n; i++) {
       this.enc = this.enc.newline();
       this.abierta = false;
@@ -583,6 +616,9 @@ const enGrande = (e: Estilo): Estilo => ({
   alto: Math.max(2, e.alto),
   fuente: "A",
 });
+
+/** Los bloques que pueden ir a la derecha del logo. */
+const DATOS_DEL_NEGOCIO: ReadonlySet<BlockType> = new Set(["business_name", "business_document", "address", "phone", "text"]);
 
 // ─── Bloques de un pedido ───────────────────────────────────────────────────
 
@@ -1302,6 +1338,20 @@ function construir(
   const lista: TemplateBlock[] = sinTituloDeCorte
     ? [{ id: "title", type: "title", visible: true, bold: true, align: "center" }, ...bloques]
     : bloques;
+  // El logo al costado: aparta los datos que le siguen y los dibuja junto a él.
+  let alCostado: { bloque: TemplateBlock; trama: TramaDeLogo } | null = null;
+  const puntos = papel.columnas * ANCHO_DE_LETRA;
+  const cerrarCabecera = () => {
+    if (!alCostado) return;
+    const { bloque, trama } = alCostado;
+    alCostado = null;
+    const renglones = papel.retirar();
+    papel.actual = bloque.id;
+    if (renglones.some((r) => r.texto)) papel.imagen(componerCabecera(trama, renglones, puntos), "left");
+    else bloqueDeLogo(c, bloque);
+    acabaDeSalirUnaRegla = false;
+  };
+
   for (const b of lista) {
     if (!b || typeof b !== "object") continue;
     const def = DEFINICIONES[b.type];
@@ -1309,6 +1359,14 @@ function construir(
     // El aviso legal se imprime aunque la plantilla diga que no; el titulo de
     // un corte, igual (ver `TITULO_DE_CORTE`).
     if (b.visible === false && !esObligatorio(b.type, kind) && !esTituloDeCorte(datos, b)) continue;
+
+    if (alCostado && !DATOS_DEL_NEGOCIO.has(b.type)) cerrarCabecera();
+    if (b.type === "logo" && c.branding.logo && opcionDeBloque<string>(b, "position", kind) === "side") {
+      const trama = tramaDelLogo(c.branding.logo, opcionDeBloque<TamanoDeLogo>(b, "width", kind), CAJA_AL_COSTADO);
+      alCostado = { bloque: b, trama };
+      papel.apartar(columnasAlCostado(trama, puntos));
+      continue;
+    }
 
     const esRegla =
       b.type === "separator" && opcionDeBloque<string>(b, "style", kind) !== "blank";
@@ -1331,6 +1389,7 @@ function construir(
     if (papel.ids.length > lineasAntes) acabaDeSalirUnaRegla = esRegla;
   }
 
+  cerrarCabecera();
   papel.actual = null;
   papel.vacia(AVANCE[kind] ?? 4);
   papel.cortar();
